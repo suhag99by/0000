@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Free Fire Diamond TopUp — TopUp করবেন নিশ্চিন্তে</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          neon: '#00e5ff', neon2: '#a855f7', dark: '#0a0e1a', card: '#111726', card2: '#1a2233'
+        },
+        fontFamily: { bengali: ['"Hind Siliguri"', 'sans-serif'] }
+      }
+    }
+  }
+</script>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  body { font-family: 'Hind Siliguri', sans-serif; background:#0a0e1a; color:#e5e7eb; padding-bottom: 80px; }
+  .neon-glow { box-shadow: 0 0 20px rgba(0,229,255,.35), 0 0 40px rgba(168,85,247,.15); }
+  .neon-text { text-shadow: 0 0 8px rgba(0,229,255,.7); }
+  .glass { background: rgba(17,23,38,.85); backdrop-filter: blur(12px); }
+  .pkg-card { transition: all .2s ease; cursor:pointer; background: #fff; color: #1e293b; }
+  .pkg-card.selected { border-color:#00e5ff; box-shadow:0 0 20px rgba(0,229,255,.5); transform:translateY(-2px); }
+  .pkg-card:hover { transform:translateY(-2px); box-shadow: 0 10px 20px rgba(0,0,0,0.2); }
+  .modal-open { display:flex !important; }
+  .hidden-modal { display:none; }
+  ::-webkit-scrollbar { width:8px; height:8px; }
+  ::-webkit-scrollbar-thumb { background:#1a2233; border-radius:8px; }
+  .status-pending { background:#f59e0b22; color:#fbbf24; border:1px solid #f59e0b55; }
+  .status-completed { background:#10b98122; color:#34d399; border:1px solid #10b98155; }
+  .status-cancelled { background:#ef444422; color:#f87171; border:1px solid #ef444455; }
+  .pulse-ring { animation: pulse-ring 2s infinite; }
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 rgba(0,229,255,.6); }
+    70% { box-shadow: 0 0 0 15px rgba(0,229,255,0); }
+    100% { box-shadow: 0 0 0 0 rgba(0,229,255,0); }
+  }
+</style>
+</head>
+<body class="min-h-screen relative">
+
+<script type="module">
+  // =====================================================================
+  //  🔥 FIREBASE CONFIG — আপনার আসল কনফিগ বসানো হয়েছে
+  // =====================================================================
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+  import {
+    getFirestore, collection, doc, addDoc, onSnapshot, query,
+    orderBy, where, getDocs, serverTimestamp, setDoc, updateDoc, getDoc
+  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+  import {
+    getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+    signOut, onAuthStateChanged, updateProfile
+  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBP9FpIQgHUumff53ZTRuwqzjvqoAhzBAI",
+    authDomain: "project-5464472432604347278.firebaseapp.com",
+    projectId: "project-5464472432604347278",
+    storageBucket: "project-5464472432604347278.firebasestorage.app",
+    messagingSenderId: "848608407247",
+    appId: "1:848608407247:web:2462446a5dc71be622d1ba",
+    measurementId: "G-65B1XB9RBZ"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+  const auth = getAuth(app);
+
+  // ============ GLOBAL STATE ============
+  const state = {
+    categories: [],
+    packages: [],
+    selectedCategory: null,
+    selectedPackage: null,
+    paymentMethod: null,
+    settings: {
+      bkash: '01700000000', nagad: '01800000000',
+      bkashInstruction: 'বিকাশ "Send Money" করুন এবং TrxID সংরক্ষণ করুন।',
+      nagadInstruction: 'নগদ "Send Money" করুন এবং TrxID সংরক্ষণ করুন।',
+      logoUrl: '', brandName: 'FF TopUp', tagline: 'TopUp করবেন নিশ্চিন্তে',
+      supportWhatsapp: '', supportMessenger: '', supportImo: '',
+      termsUrl: '#', refundUrl: '#', privacyUrl: '#',
+      chatEnabled: true, offerActive: false, offerTitle: 'স্পেশাল অফার!',
+      offerText: 'সীমিত সময়ের জন্য বিশেষ ছাড়!', offerEndTime: null
+    },
+    notices: [], banners: [], rules: [], allRules: [],
+    currentSlide: 0, sliderTimer: null,
+    chatSession: null, chatMessages: [], chatUnsub: null, chatOpen: false,
+    offerTimer: null,
+    currentUser: null,
+    userProfile: null
+  };
+
+  // ============ DOM HELPERS ============
+  const $ = (id) => document.getElementById(id);
+  const show = (el) => el && el.classList.remove('hidden-modal');
+  const hide = (el) => el && el.classList.add('hidden-modal');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function toast(msg, type = 'info') {
+    const colors = { success:'bg-emerald-600', error:'bg-red-600', info:'bg-cyan-600' };
+    const t = document.createElement('div');
+    t.className = `fixed bottom-24 left-1/2 -translate-x-1/2 ${colors[type]} text-white px-6 py-3 rounded-xl shadow-2xl z-[9999] font-medium transition-all max-w-[90vw] text-center`;
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => { t.style.opacity = '0'; t.style.transform = 'translateY(20px)'; }, 2500);
+    setTimeout(() => t.remove(), 3000);
+  }
+
+  // ============ AUTH & REGISTRATION / LOGIN ============
+  function switchAuthTab(mode) {
+    const isLogin = mode === 'login';
+    $('tabLogin').className = isLogin
+      ? 'flex-1 py-2 rounded-lg text-sm font-bold bg-neon text-dark transition'
+      : 'flex-1 py-2 rounded-lg text-sm font-bold text-gray-400 hover:text-white transition';
+    $('tabRegister').className = !isLogin
+      ? 'flex-1 py-2 rounded-lg text-sm font-bold bg-neon text-dark transition'
+      : 'flex-1 py-2 rounded-lg text-sm font-bold text-gray-400 hover:text-white transition';
+
+    $('loginForm').classList.toggle('hidden', !isLogin);
+    $('registerForm').classList.toggle('hidden', isLogin);
+  }
+
+  function applyUserAutofill() {
+    const p = state.userProfile;
+    if (!p) return;
+    if (p.defaultUid && !$('inputUID').value) $('inputUID').value = p.defaultUid;
+    if (p.phone && !$('inputSender').value) $('inputSender').value = p.phone;
+    if (p.name && !$('chatName').value) $('chatName').value = p.name;
+    if (p.phone && !$('chatPhone').value) $('chatPhone').value = p.phone;
+  }
+
+  function renderAuthUI() {
+    const badge = $('userBadge');
+    const loginBtn = $('btnOpenAuthModal');
+    const logoutBtn = $('btnLogoutUser');
+
+    if (state.currentUser) {
+      const displayName = state.userProfile?.name || state.currentUser.displayName || state.currentUser.email?.split('@')[0] || 'ইউজার';
+      badge.textContent = `👤 ${displayName}`;
+      badge.classList.remove('hidden');
+      loginBtn.classList.add('hidden');
+      logoutBtn.classList.remove('hidden');
+    } else {
+      badge.textContent = '';
+      badge.classList.add('hidden');
+      loginBtn.classList.remove('hidden');
+      logoutBtn.classList.add('hidden');
+    }
+  }
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    const name = $('regName').value.trim();
+    const phone = $('regPhone').value.trim();
+    const email = $('regEmail').value.trim();
+    const password = $('regPassword').value;
+    const defaultUid = $('regUid').value.trim();
+
+    if (!name) return toast('আপনার নাম দিন', 'error');
+    if (!/^01[3-9]\d{8}$/.test(phone)) return toast('সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন', 'error');
+    if (!email) return toast('ইমেইল ঠিকানা দিন', 'error');
+    if (password.length < 6) return toast('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে', 'error');
+    if (defaultUid && (!/^\d+$/.test(defaultUid) || defaultUid.length < 8 || defaultUid.length > 12)) {
+      return toast('Player UID ৮–১২ ডিজিটের সংখ্যা হতে হবে', 'error');
+    }
+
+    const btn = $('btnSubmitRegister');
+    btn.disabled = true; btn.textContent = 'রেজিস্টার হচ্ছে...';
+
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName: name });
+      const profileData = {
+        uid: cred.user.uid,
+        name,
+        phone,
+        email,
+        defaultUid,
+        createdAt: serverTimestamp()
+      };
+      await setDoc(doc(db, 'users', cred.user.uid), profileData);
+      state.userProfile = profileData;
+      hide($('authModal'));
+      $('registerForm').reset();
+      toast('রেজিস্ট্রেশন সফল হয়েছে! স্বাগতম।', 'success');
+      applyUserAutofill();
+      renderAuthUI();
+    } catch (err) {
+      console.error(err);
+      let msg = 'রেজিস্ট্রেশন ব্যর্থ হয়েছে: ' + err.message;
+      if (err.code === 'auth/email-already-in-use') msg = 'এই ইমেইল দিয়ে ইতিমধ্যে অ্যাকাউন্ট রয়েছে';
+      else if (err.code === 'auth/invalid-email') msg = 'সঠিক ইমেইল ঠিকানা দিন';
+      else if (err.code === 'auth/weak-password') msg = 'পাসওয়ার্ড আরও শক্তিশালী করুন (কমপক্ষে ৬ অক্ষর)';
+      toast(msg, 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'রেজিস্টার করুন';
+    }
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    const email = $('loginEmail').value.trim();
+    const password = $('loginPassword').value;
+
+    if (!email || !password) return toast('ইমেইল ও পাসওয়ার্ড দিন', 'error');
+
+    const btn = $('btnSubmitLogin');
+    btn.disabled = true; btn.textContent = 'লগইন হচ্ছে...';
+
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      hide($('authModal'));
+      $('loginForm').reset();
+      toast('সফলভাবে লগইন হয়েছে!', 'success');
+    } catch (err) {
+      console.error(err);
+      let msg = 'লগইন ব্যর্থ হয়েছে: ' + err.message;
+      if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
+        msg = 'ইমেইল বা পাসওয়ার্ড সঠিক নয়';
+      }
+      toast(msg, 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'লগইন করুন';
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await signOut(auth);
+      state.userProfile = null;
+      $('inputUID').value = '';
+      $('inputSender').value = '';
+      $('chatName').value = '';
+      $('chatPhone').value = '';
+      localStorage.removeItem('chatUser');
+      toast('লগআউট সম্পন্ন হয়েছে', 'info');
+    } catch (err) {
+      console.error(err);
+      toast('লগআউট করা যায়নি', 'error');
+    }
+  }
+
+  function initAuthListener() {
+    onAuthStateChanged(auth, async (user) => {
+      state.currentUser = user || null;
+      if (user) {
+        try {
+          const snap = await getDoc(doc(db, 'users', user.uid));
+          state.userProfile = snap.exists() ? snap.data() : {
+            name: user.displayName || '',
+            email: user.email || '',
+            phone: '',
+            defaultUid: ''
+          };
+        } catch (err) {
+          console.error(err);
+          state.userProfile = { name: user.displayName || '', email: user.email || '' };
+        }
+        applyUserAutofill();
+      } else {
+        state.userProfile = null;
+      }
+      renderAuthUI();
+      if (window.location.hash === '#my-orders') {
+        loadUserOrdersOrSearch();
+      }
+    });
+  }
+
+  // ============ SETTINGS & BRANDING ============
+  function loadSettings() {
+    onSnapshot(doc(db, 'settings', 'main'), (snap) => {
+      if (snap.exists()) Object.assign(state.settings, snap.data());
+      renderBranding(); renderPaymentInfo(); renderSupport();
+      renderOfferTimer(); renderChatVisibility();
+    });
+  }
+
+  function renderBranding() {
+    $('brandName').textContent = state.settings.brandName || 'FF TopUp';
+    $('brandTagline').textContent = state.settings.tagline || 'TopUp করবেন নিশ্চিন্তে';
+    $('footerBrand').textContent = state.settings.brandName || 'FF TopUp';
+    document.title = `${state.settings.brandName || 'FF TopUp'} — ${state.settings.tagline || 'TopUp করবেন নিশ্চিন্তে'}`;
+
+    const logo = $('brandLogo');
+    const fallback = $('logoFallback');
+    if (state.settings.logoUrl) {
+      logo.src = state.settings.logoUrl;
+      logo.onload = () => { logo.classList.remove('hidden'); fallback.classList.add('hidden'); };
+      logo.onerror = () => { logo.classList.add('hidden'); fallback.classList.remove('hidden'); };
+    } else {
+      logo.classList.add('hidden'); fallback.classList.remove('hidden');
+    }
+  }
+
+  // ============ SLIDER ============
+  function loadBanners() {
+    onSnapshot(query(collection(db, 'banners'), orderBy('order', 'asc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.banners = arr.length ? arr : [
+        { imageUrl: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=1200&q=80', title: 'স্বাগতম!' }
+      ];
+      renderSlider();
+    });
+  }
+
+  function renderSlider() {
+    const track = $('sliderTrack'); const dots = $('sliderDots');
+    track.innerHTML = ''; dots.innerHTML = '';
+    state.banners.forEach((b, i) => {
+      const slide = document.createElement('div');
+      slide.className = 'slide absolute inset-0 flex items-center justify-center transition-opacity duration-500';
+      slide.style.opacity = i === 0 ? 1 : 0;
+      slide.style.zIndex = i === 0 ? 1 : 0;
+      slide.innerHTML = `
+        <img src="${esc(b.imageUrl)}" class="w-full h-full object-cover" onerror="this.src='https://images.unsplash.com/photo-1542751371-adc38448a05e?w=1200&q=80'"/>
+        <div class="absolute inset-0 bg-gradient-to-t from-dark/90 via-dark/30 to-transparent"></div>
+        ${b.title ? `<h2 class="absolute bottom-4 left-4 right-4 text-lg md:text-2xl font-bold neon-text text-white">${esc(b.title)}</h2>` : ''}
+      `;
+      track.appendChild(slide);
+      const dot = document.createElement('button');
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-white/40 transition-all';
+      dot.onclick = () => goSlide(i);
+      dots.appendChild(dot);
+    });
+    goSlide(0); startSlider();
+  }
+
+  function goSlide(i) {
+    const slides = document.querySelectorAll('#sliderTrack .slide');
+    const dots = document.querySelectorAll('#sliderDots button');
+    slides.forEach((s, idx) => { s.style.opacity = idx === i ? 1 : 0; s.style.zIndex = idx === i ? 1 : 0; });
+    dots.forEach((d, idx) => { d.style.background = idx === i ? '#00e5ff' : 'rgba(255,255,255,.4)'; d.style.width = idx === i ? '20px' : '10px'; });
+    state.currentSlide = i;
+  }
+
+  function startSlider() {
+    if (state.sliderTimer) clearInterval(state.sliderTimer);
+    state.sliderTimer = setInterval(() => {
+      if (!state.banners.length) return;
+      goSlide((state.currentSlide + 1) % state.banners.length);
+    }, 4000);
+  }
+
+  // ============ NOTICES ============
+  function loadNotices() {
+    onSnapshot(query(collection(db, 'notices'), orderBy('createdAt', 'desc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.notices = arr; renderNotices();
+    });
+  }
+
+  function renderNotices() {
+    const box = $('noticeBox');
+    if (!state.notices.length) {
+      box.innerHTML = `<div class="text-sm text-gray-400 py-1">📢 সিস্টেম স্বাভাবিকভাবে চলছে। ডেলিভারি সময়: ৫–৩০ মিনিট।</div>`;
+      return;
+    }
+    box.innerHTML = state.notices.map(n => `
+      <div class="flex items-start gap-2 py-1 text-sm ${n.important ? 'text-amber-300' : 'text-gray-300'}">
+        <span>${n.important ? '⚠️' : '📢'}</span><span>${esc(n.text)}</span>
+      </div>
+    `).join('');
+  }
+
+  // ============ RULES ============
+  function loadRules() {
+    onSnapshot(query(collection(db, 'rules'), orderBy('order', 'asc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.allRules = arr; renderRules();
+    });
+  }
+
+  function renderRules() {
+    const box = $('rulesList'); const section = $('rulesSection');
+    let filteredRules = state.allRules;
+    if (state.selectedPackage && state.selectedPackage.categoryId) {
+        filteredRules = state.allRules.filter(r => !r.categoryId || r.categoryId === state.selectedPackage.categoryId);
+    }
+    if (!filteredRules.length) { section.classList.add('hidden'); return; }
+    section.classList.remove('hidden');
+    box.innerHTML = filteredRules.map((r, i) => `
+      <li class="flex items-start gap-2 text-sm text-gray-300 py-1">
+        <span class="text-neon font-bold shrink-0">${i+1}.</span>
+        <span>${esc(r.text)}</span>
+      </li>
+    `).join('');
+  }
+
+  // ============ CATEGORIES & PACKAGES ============
+  function loadCategoriesAndPackages() {
+    onSnapshot(query(collection(db, 'categories'), orderBy('order', 'asc')), (catSnap) => {
+      const cats = []; catSnap.forEach(d => cats.push({ id: d.id, ...d.data() }));
+      state.categories = cats;
+      onSnapshot(query(collection(db, 'packages'), orderBy('price', 'asc')), (pkgSnap) => {
+        const pkgs = []; pkgSnap.forEach(d => pkgs.push({ id: d.id, ...d.data() }));
+        state.packages = pkgs; renderStoreSections();
+      });
+    });
+  }
+
+  function renderStoreSections() {
+    const container = $('storeSections');
+    if (!state.selectedCategory) {
+      $('orderSection').classList.add('hidden');
+      if (!state.categories.length) { container.innerHTML = `<div class="text-center py-10 text-gray-500">কোনো ক্যাটাগরি পাওয়া যায়নি</div>`; return; }
+      let html = `<div class="mb-4"><h2 class="text-xl md:text-2xl font-black text-white text-center">ক্যাটাগরি সিলেক্ট করুন</h2></div><div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 md:gap-4">`;
+      state.categories.forEach(cat => {
+        html += `
+          <div class="cat-card cursor-pointer border-2 border-card2 bg-card rounded-2xl overflow-hidden hover:border-neon transition-all" data-id="${cat.id}">
+            <div class="aspect-[4/3] bg-card2 flex items-center justify-center relative">
+              ${cat.imageUrl ? `<img src="${esc(cat.imageUrl)}" class="w-full h-full object-cover" />` : `<span class="text-4xl">📦</span>`}
+            </div>
+            <div class="p-3 text-center bg-gradient-to-t from-dark to-transparent"><h3 class="font-bold text-white text-sm md:text-base">${esc(cat.name)}</h3></div>
+          </div>`;
+      });
+      html += `</div>`;
+      container.innerHTML = html;
+      container.querySelectorAll('.cat-card').forEach(card => {
+        card.onclick = () => {
+          state.selectedCategory = state.categories.find(c => c.id === card.dataset.id);
+          state.selectedPackage = null;
+          $('orderSection').classList.add('hidden');
+          $('rulesSection').classList.add('hidden');
+          renderStoreSections();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
+      });
+      return;
+    }
+
+    const catPkgs = state.packages.filter(p => p.categoryId === state.selectedCategory.id);
+    let html = `
+      <div class="flex items-center justify-between mb-4 bg-card p-3 rounded-xl border border-white/10">
+        <button id="btnBackToCats" class="flex items-center gap-1 text-sm font-bold text-neon bg-neon/10 px-3 py-1.5 rounded-lg hover:bg-neon/20 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg> ফিরে যান
+        </button>
+        <h2 class="text-lg md:text-xl font-black text-white text-center flex-1">${esc(state.selectedCategory.name)}</h2>
+        <div class="w-16"></div>
+      </div>`;
+    if (!catPkgs.length) { html += `<div class="text-center py-10 text-gray-500">এই ক্যাটাগরিতে কোনো প্যাকেজ নেই</div>`; }
+    else {
+      html += `<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">${catPkgs.map(p => generatePkgCard(p)).join('')}</div>`;
+    }
+    container.innerHTML = html;
+    $('btnBackToCats').onclick = () => { state.selectedCategory = null; state.selectedPackage = null; $('orderSection').classList.add('hidden'); $('rulesSection').classList.add('hidden'); renderStoreSections(); };
+    container.querySelectorAll('.pkg-card').forEach(card => { card.onclick = () => selectPackage(card.dataset.id); });
+  }
+
+  function generatePkgCard(p) {
+    const isSelected = state.selectedPackage?.id === p.id ? 'selected' : '';
+    const outOfStock = !p.stock ? 'opacity-50 grayscale pointer-events-none' : '';
+    return `
+      <div class="pkg-card ${isSelected} ${outOfStock} border-2 border-transparent rounded-xl overflow-hidden flex flex-col" data-id="${p.id}">
+        <div class="w-full aspect-square bg-gray-100 flex items-center justify-center relative">
+          ${p.imageUrl ? `<img src="${esc(p.imageUrl)}" class="w-full h-full object-cover" />` : `<span class="text-4xl">${typeof p.amount === 'number' ? '💎' : '🎫'}</span>`}
+          ${!p.stock ? '<div class="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-sm">স্টক শেষ</div>' : ''}
+        </div>
+        <div class="p-2.5 flex-1 flex flex-col justify-between bg-white text-gray-900 border-t border-gray-100">
+          <h3 class="font-bold text-xs md:text-sm line-clamp-2 leading-tight mb-2">${esc(p.name)}</h3>
+          <div class="flex items-center justify-between mt-auto">
+            <span class="text-blue-700 font-black text-sm md:text-base">৳${p.price}</span>
+            <span class="bg-purple-100 text-purple-700 text-[10px] font-bold px-2 py-1 rounded">নিন</span>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function selectPackage(id) {
+    const pkg = state.packages.find(p => p.id === id);
+    if (!pkg) return;
+    state.selectedPackage = pkg; renderStoreSections(); renderRules();
+    $('selectedPkgLabel').textContent = pkg.name;
+    $('selectedPkgPrice').textContent = `৳${pkg.price}`;
+    $('selectedPkgBar').classList.remove('hidden');
+    $('orderSection').classList.remove('hidden');
+    applyUserAutofill();
+    toast(`সিলেক্টেড: ${pkg.name}`, 'success');
+    document.getElementById('orderSection')?.scrollIntoView({ behavior:'smooth', block:'start' });
+  }
+
+  // ============ PAYMENT ============
+  function renderPaymentInfo() {
+    if (!state.paymentMethod) return;
+    const isBkash = state.paymentMethod === 'bkash';
+    $('payNumber').textContent = isBkash ? state.settings.bkash : state.settings.nagad;
+    $('payInstruction').textContent = isBkash ? state.settings.bkashInstruction : state.settings.nagadInstruction;
+    $('payNumberBox').classList.remove('hidden');
+  }
+
+  function setPayment(method) {
+    state.paymentMethod = method;
+    $('btnBkash').className = method === 'bkash' ? 'flex-1 py-3 rounded-xl font-bold border-2 border-pink-500 bg-pink-500/20 text-pink-300' : 'flex-1 py-3 rounded-xl font-bold border-2 border-card2 bg-card text-gray-300';
+    $('btnNagad').className = method === 'nagad' ? 'flex-1 py-3 rounded-xl font-bold border-2 border-orange-500 bg-orange-500/20 text-orange-300' : 'flex-1 py-3 rounded-xl font-bold border-2 border-card2 bg-card text-gray-300';
+    renderPaymentInfo();
+  }
+
+  // ============ VALIDATION ============
+  function validateUID(uid) {
+    if (!uid) return 'Player UID দিন';
+    if (!/^\d+$/.test(uid)) return 'Player UID শুধু সংখ্যা হতে হবে';
+    if (uid.length < 8 || uid.length > 12) return 'Player UID ৮–১২ ডিজিটের হতে হবে';
+    return null;
+  }
+  function validateMobile(m) {
+    if (!m) return 'মোবাইল নম্বর দিন';
+    if (!/^01[3-9]\d{8}$/.test(m)) return 'সঠিক ১১ ডিজিটের বাংলাদেশি নম্বর দিন';
+    return null;
+  }
+  function validateTrx(t) {
+    if (!t) return 'Transaction ID দিন';
+    if (!/^[A-Za-z0-9]{8,30}$/.test(t)) return 'TrxID কমপক্ষে ৮ অক্ষরের আলফানিউমেরিক হতে হবে';
+    return null;
+  }
+  function showFieldError(fieldId, msg) { const el = $(fieldId); if (el) { el.textContent = msg || ''; el.classList.toggle('hidden', !msg); } }
+
+  // ============ SUBMIT ORDER ============
+  async function submitOrder(e) {
+    e.preventDefault();
+    if (!state.selectedPackage) return toast('একটি প্যাকেজ সিলেক্ট করুন', 'error');
+    if (!state.paymentMethod) return toast('পেমেন্ট মেথড সিলেক্ট করুন', 'error');
+
+    const uid = $('inputUID').value.trim();
+    const sender = $('inputSender').value.trim();
+    const trx = $('inputTrx').value.trim();
+
+    const eUid = validateUID(uid); const eSender = validateMobile(sender); const eTrx = validateTrx(trx);
+    showFieldError('errUID', eUid); showFieldError('errSender', eSender); showFieldError('errTrx', eTrx);
+    if (eUid || eSender || eTrx) return toast('ফর্মে ভুল আছে, ঠিক করুন', 'error');
+
+    const btn = $('btnSubmitOrder');
+    btn.disabled = true; btn.textContent = 'প্রসেস হচ্ছে...';
+    
+    try {
+      const orderCode = 'ORD-' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
+      await addDoc(collection(db, 'orders'), {
+        orderCode, playerUID: uid, packageId: state.selectedPackage.id,
+        packageName: state.selectedPackage.name, price: state.selectedPackage.price,
+        paymentMethod: state.paymentMethod, senderNumber: sender, trxId: trx,
+        userId: state.currentUser?.uid || null,
+        userEmail: state.currentUser?.email || null,
+        status: 'Pending', adminNote: '', createdAt: serverTimestamp()
+      });
+      localStorage.setItem('lastOrderCode', orderCode);
+      $('confOrderId').textContent = orderCode;
+      show($('confirmModal'));
+
+      $('orderForm').reset();
+      state.selectedPackage = null; state.paymentMethod = null; state.selectedCategory = null;
+      $('orderSection').classList.add('hidden');
+      renderStoreSections();
+      applyUserAutofill();
+      $('selectedPkgBar').classList.add('hidden'); $('payNumberBox').classList.add('hidden');
+      $('rulesSection').classList.add('hidden');
+      $('btnBkash').className = 'flex-1 py-3 rounded-xl font-bold border-2 border-card2 bg-card text-gray-300';
+      $('btnNagad').className = 'flex-1 py-3 rounded-xl font-bold border-2 border-card2 bg-card text-gray-300';
+    } catch (err) {
+      console.error(err); toast('অর্ডার সেভ করা যায়নি: ' + err.message, 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'অর্ডার কনফার্ম করুন';
+    }
+  }
+
+  // ============ HASH ROUTING ============
+  function handleRouting() {
+    const hash = window.location.hash;
+    $('homePage').classList.add('hidden');
+    $('myOrdersPage').classList.add('hidden');
+    $('bottomNav').classList.remove('hidden');
+
+    if (hash === '#my-orders') {
+      $('myOrdersPage').classList.remove('hidden');
+      $('navHome').className = 'flex flex-col items-center justify-center w-full h-full text-gray-400 hover:text-neon transition';
+      $('navOrders').className = 'flex flex-col items-center justify-center w-full h-full text-neon hover:text-white transition';
+      loadUserOrdersOrSearch();
+    } else {
+      $('homePage').classList.remove('hidden');
+      $('navHome').className = 'flex flex-col items-center justify-center w-full h-full text-neon hover:text-white transition';
+      $('navOrders').className = 'flex flex-col items-center justify-center w-full h-full text-gray-400 hover:text-neon transition';
+    }
+    window.scrollTo(0, 0);
+  }
+
+  // ============ MY ORDERS SEARCH & USER ORDERS ============
+  async function loadUserOrdersOrSearch() {
+    const box = $('myOrdersResults');
+    const term = $('searchInput').value.trim();
+    if (term) { await searchMyOrders(); return; }
+
+    if (state.currentUser) {
+      box.innerHTML = `<div class="text-center text-gray-400 py-6">আপনার অর্ডারগুলো লোড হচ্ছে...</div>`;
+      try {
+        const ordersRef = collection(db, 'orders');
+        const queries = [getDocs(query(ordersRef, where('userId', '==', state.currentUser.uid)))];
+        if (state.userProfile?.defaultUid) queries.push(getDocs(query(ordersRef, where('playerUID', '==', state.userProfile.defaultUid))));
+        if (state.userProfile?.phone) queries.push(getDocs(query(ordersRef, where('senderNumber', '==', state.userProfile.phone))));
+        const snaps = await Promise.all(queries);
+        const map = new Map();
+        snaps.forEach(snap => snap.forEach(d => map.set(d.id, { id: d.id, ...d.data() })));
+        const arr = Array.from(map.values()).sort((a,b) => (b.createdAt?.seconds||0) - (a.createdAt?.seconds||0));
+        if (arr.length) { renderOrderResults(arr); return; }
+      } catch (err) { console.error(err); }
+    }
+
+    const lastCode = localStorage.getItem('lastOrderCode') || '';
+    if (lastCode) { $('searchInput').value = lastCode; await searchMyOrders(); }
+    else { box.innerHTML = `<div class="text-center text-gray-500 py-10">Order ID, Player UID বা মোবাইল নম্বর দিয়ে সার্চ করুন</div>`; }
+  }
+
+  async function searchMyOrders() {
+    const term = $('searchInput').value.trim();
+    const box = $('myOrdersResults');
+    box.innerHTML = `<div class="text-center text-gray-400 py-6">লোড হচ্ছে...</div>`;
+    if (!term) { box.innerHTML = `<div class="text-center text-gray-500 py-6">অনুগ্রহ করে UID / মোবাইল / Order ID দিন</div>`; return; }
+    try {
+      const ordersRef = collection(db, 'orders');
+      const results = await Promise.all([
+        getDocs(query(ordersRef, where('orderCode', '==', term))),
+        getDocs(query(ordersRef, where('playerUID', '==', term))),
+        getDocs(query(ordersRef, where('senderNumber', '==', term)))
+      ]);
+      const map = new Map();
+      results.forEach(snap => snap.forEach(d => map.set(d.id, { id:d.id, ...d.data() })));
+      const arr = Array.from(map.values()).sort((a,b) => (b.createdAt?.seconds||0) - (a.createdAt?.seconds||0));
+      if (!arr.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো অর্ডার পাওয়া যায়নি</div>`; return; }
+      renderOrderResults(arr);
+    } catch (err) {
+      console.error(err); box.innerHTML = `<div class="text-center text-red-400 py-6">সার্চ ব্যর্থ: ${err.message}</div>`;
+    }
+  }
+
+  function renderOrderResults(orders) {
+    const box = $('myOrdersResults');
+    box.innerHTML = orders.map(o => {
+      const date = o.createdAt?.seconds ? new Date(o.createdAt.seconds * 1000).toLocaleString('bn-BD') : '—';
+      const st = (o.status || 'Pending').toLowerCase();
+      return `
+        <div class="bg-card2 rounded-xl p-4 border border-white/5 mb-3">
+          <div class="flex justify-between items-start mb-2">
+            <div>
+              <div class="text-neon text-sm font-bold">${esc(o.orderCode || o.id)}</div>
+              <div class="text-xs text-gray-400">${esc(date)}</div>
+            </div>
+            <span class="text-xs px-2 py-1 rounded-full font-bold status-${st}">${esc(o.status || 'Pending')}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs text-gray-300">
+            <div>📦 ${esc(o.packageName)}</div><div>💎 UID: ${esc(o.playerUID)}</div>
+            <div>💵 ৳${esc(o.price)}</div><div>💳 ${o.paymentMethod === 'bkash' ? 'বিকাশ' : 'নগদ'}</div>
+            <div>📱 ${esc(o.senderNumber)}</div><div>🔖 ${esc(o.trxId)}</div>
+          </div>
+          ${o.adminNote ? `<div class="mt-2 text-xs text-amber-300 bg-amber-500/10 p-2 rounded">📝 নোট: ${esc(o.adminNote)}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ============ SUPPORT ============
+  function renderSupport() {
+    const links = [
+      { key:'supportWhatsapp', icon:'💬', label:'WhatsApp', color:'bg-emerald-600' },
+      { key:'supportMessenger', icon:'💌', label:'Messenger', color:'bg-blue-600' },
+      { key:'supportImo', icon:'📞', label:'Imo', color:'bg-purple-600' }
+    ];
+    const html = links.filter(l => state.settings[l.key]).map(l => `<a href="${esc(state.settings[l.key])}" target="_blank" class="${l.color} hover:opacity-90 text-white text-xs font-bold px-3 py-2 rounded-lg text-center flex items-center justify-center gap-2">${l.icon} ${l.label}</a>`).join('');
+    $('supportLinks').innerHTML = html || `<span class="text-xs text-gray-500 text-center">সাপোর্ট লিংক নেই</span>`;
+    $('footerTerms').href = state.settings.termsUrl || '#';
+    $('footerRefund').href = state.settings.refundUrl || '#';
+    $('footerPrivacy').href = state.settings.privacyUrl || '#';
+  }
+
+  // ============ OFFER TIMER ============
+  function renderOfferTimer() {
+    const s = state.settings;
+    if (!s.offerActive || !s.offerEndTime) { $('offerSection').classList.add('hidden'); if (state.offerTimer) { clearInterval(state.offerTimer); state.offerTimer = null; } return; }
+    $('offerSection').classList.remove('hidden');
+    $('offerTitle').textContent = s.offerTitle || 'স্পেশাল অফার!';
+    $('offerText').textContent = s.offerText || '';
+
+    let endMs = 0;
+    if (typeof s.offerEndTime === 'number') endMs = s.offerEndTime;
+    else if (s.offerEndTime?.seconds) endMs = s.offerEndTime.seconds * 1000;
+    else if (typeof s.offerEndTime === 'string') endMs = new Date(s.offerEndTime).getTime();
+    else endMs = Date.now() + 3600000;
+
+    const tick = () => {
+      const diff = endMs - Date.now();
+      if (diff <= 0) {
+        ['cdDays','cdHours','cdMins','cdSecs'].forEach(id => { const el = $(id); if (el) el.textContent = '00'; });
+        if (state.offerTimer) { clearInterval(state.offerTimer); state.offerTimer = null; } return;
+      }
+      const d = Math.floor(diff / 86400000); const h = Math.floor((diff % 86400000) / 3600000); const m = Math.floor((diff % 3600000) / 60000); const sec = Math.floor((diff % 60000) / 1000);
+      $('cdDays').textContent = String(d).padStart(2,'0'); $('cdHours').textContent = String(h).padStart(2,'0'); $('cdMins').textContent = String(m).padStart(2,'0'); $('cdSecs').textContent = String(sec).padStart(2,'0');
+    };
+    tick(); if (state.offerTimer) clearInterval(state.offerTimer); state.offerTimer = setInterval(tick, 1000);
+  }
+
+  // ============ LIVE CHAT ============
+  function renderChatVisibility() {
+    if (state.settings.chatEnabled === false) { $('chatFloatBtn').classList.add('hidden'); if (state.chatOpen) closeChat(); }
+    else { $('chatFloatBtn').classList.remove('hidden'); }
+  }
+
+  function getOrCreateChatSession() {
+    let sid = localStorage.getItem('chatSessionId');
+    if (!sid) { sid = 'chat-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); localStorage.setItem('chatSessionId', sid); }
+    return sid;
+  }
+
+  function getChatUser() {
+    try { const raw = localStorage.getItem('chatUser'); if (raw) return JSON.parse(raw); } catch {}
+    if (state.userProfile?.name) return { name: state.userProfile.name, phone: state.userProfile.phone || '' };
+    return null;
+  }
+
+  async function ensureChatSessionDoc(sid, user) {
+    const ref = doc(db, 'chats', sid); const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, { sessionId: sid, name: user.name || '', phone: user.phone || '', lastMessage: '', lastMessageAt: serverTimestamp(), createdAt: serverTimestamp(), unreadAdmin: 0, unreadCustomer: 0 });
+    }
+  }
+
+  function openChat() {
+    if (!getChatUser()) { show($('chatUserModal')); return; }
+    state.chatOpen = true;
+    $('chatWindow').classList.remove('hidden-modal');
+    $('chatWindow').classList.add('modal-open');
+    const sid = getOrCreateChatSession(); state.chatSession = sid;
+    attachChatListener(sid); setTimeout(() => $('chatInput')?.focus(), 200);
+  }
+
+  function closeChat() {
+    state.chatOpen = false; $('chatWindow').classList.add('hidden-modal'); $('chatWindow').classList.remove('modal-open');
+    if (state.chatUnsub) { state.chatUnsub(); state.chatUnsub = null; }
+  }
+
+  function attachChatListener(sid) {
+    if (state.chatUnsub) state.chatUnsub();
+    const q = query(collection(db, 'chats', sid, 'messages'), orderBy('createdAt', 'asc'));
+    state.chatUnsub = onSnapshot(q, (snap) => { const msgs = []; snap.forEach(d => msgs.push({ id:d.id, ...d.data() })); state.chatMessages = msgs; renderChatMessages(); });
+  }
+
+  function renderChatMessages() {
+    const box = $('chatMessages');
+    if (!state.chatMessages.length) { box.innerHTML = `<div class="text-center text-gray-500 text-xs py-6">কথোপকথন শুরু করুন 👋</div>`; return; }
+    box.innerHTML = state.chatMessages.map(m => {
+      const mine = m.sender === 'customer';
+      const t = m.createdAt?.seconds ? new Date(m.createdAt.seconds*1000).toLocaleTimeString('bn-BD', {hour:'2-digit',minute:'2-digit'}) : '';
+      return `<div class="chat-msg flex ${mine ? 'justify-end' : 'justify-start'} mb-2"><div class="max-w-[75%] ${mine ? 'bg-neon text-dark' : 'bg-card2 text-white'} px-3 py-2 rounded-xl"><div class="text-sm whitespace-pre-wrap break-words">${esc(m.text)}</div><div class="text-[10px] opacity-60 mt-0.5 text-right">${esc(t)}</div></div></div>`;
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function sendChatMessage() {
+    const input = $('chatInput'); const text = input.value.trim(); if (!text) return;
+    const sid = state.chatSession; if (!sid) return;
+    const user = getChatUser(); input.value = '';
+    try {
+      await addDoc(collection(db, 'chats', sid, 'messages'), { sender: 'customer', text, customerName: user?.name || '', createdAt: serverTimestamp() });
+      await updateDoc(doc(db, 'chats', sid), { lastMessage: text, lastMessageAt: serverTimestamp() });
+    } catch (err) { console.error(err); toast('মেসেজ পাঠানো যায়নি', 'error'); }
+  }
+
+  async function saveChatUser(e) {
+    e.preventDefault();
+    const name = $('chatName').value.trim(); const phone = $('chatPhone').value.trim();
+    if (!name) return toast('নাম দিন', 'error');
+    if (!/^01[3-9]\d{8}$/.test(phone)) return toast('সঠিক ১১ ডিজিটের নম্বর দিন', 'error');
+    const user = { name, phone }; localStorage.setItem('chatUser', JSON.stringify(user));
+    const sid = getOrCreateChatSession();
+    try { await ensureChatSessionDoc(sid, user); hide($('chatUserModal')); openChat(); } catch (err) { toast('চ্যাট শুরু করা যায়নি', 'error'); }
+  }
+
+  // ============ INIT ============
+  function bindStaticEvents() {
+    $('orderForm').addEventListener('submit', submitOrder);
+    $('btnBkash').onclick = () => setPayment('bkash');
+    $('btnNagad').onclick = () => setPayment('nagad');
+    $('copyNumber').onclick = () => { navigator.clipboard.writeText($('payNumber').textContent).then(() => toast('নম্বর কপি হয়েছে!', 'success')); };
+    document.querySelectorAll('[data-close]').forEach(btn => { btn.onclick = () => hide($(btn.dataset.close)); });
+    document.querySelectorAll('.modal-backdrop').forEach(bd => { bd.addEventListener('click', (e) => { if (e.target === bd) hide(bd); }); });
+
+    $('btnOpenAuthModal').onclick = () => { switchAuthTab('login'); show($('authModal')); };
+    $('btnLogoutUser').onclick = handleLogout;
+    $('tabLogin').onclick = () => switchAuthTab('login');
+    $('tabRegister').onclick = () => switchAuthTab('register');
+    $('loginForm').addEventListener('submit', handleLogin);
+    $('registerForm').addEventListener('submit', handleRegister);
+    
+    window.addEventListener('hashchange', handleRouting);
+    $('navHome').onclick = () => window.location.hash = '#home';
+    $('navOrders').onclick = () => window.location.hash = '#my-orders';
+    $('btnMyOrdersHeader').onclick = () => window.location.hash = '#my-orders';
+    
+    $('btnSearchOrders').onclick = searchMyOrders;
+    $('searchInput').addEventListener('keypress', (e) => { if (e.key === 'Enter') searchMyOrders(); });
+    
+    $('chatFloatBtn').onclick = () => show($('supportModal'));
+    $('btnGoToChat').onclick = () => { hide($('supportModal')); openChat(); };
+    $('btnCloseChat').onclick = closeChat;
+    $('btnSendChat').onclick = sendChatMessage;
+    $('chatInput').addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChatMessage(); });
+    $('chatUserForm').addEventListener('submit', saveChatUser);
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    bindStaticEvents();
+    initAuthListener();
+    loadSettings(); loadBanners(); loadNotices(); loadRules(); loadCategoriesAndPackages();
+    handleRouting(); 
+
+    const lastCode = localStorage.getItem('lastOrderCode');
+    if (lastCode) { $('lastOrderHint').textContent = `আপনার সর্বশেষ অর্ডার: ${lastCode}`; $('lastOrderHint').classList.remove('hidden'); }
+  });
+</script>
+
+<!-- ================= HEADER ================= -->
+<header class="sticky top-0 z-40 glass border-b border-white/5">
+  <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+    <div class="flex items-center gap-3">
+      <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-neon to-neon2 flex items-center justify-center neon-glow overflow-hidden">
+        <img id="brandLogo" class="w-full h-full object-cover hidden" alt="logo" />
+        <span id="logoFallback" class="text-dark font-black text-xl">FF</span>
+      </div>
+      <div>
+        <h1 id="brandName" class="text-white font-black text-lg leading-tight neon-text">FF TopUp</h1>
+        <p id="brandTagline" class="text-[11px] text-neon/80 leading-tight">TopUp করবেন নিশ্চিন্তে</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <span id="userBadge" class="hidden text-xs font-bold text-neon bg-neon/10 border border-neon/30 px-2.5 py-1.5 rounded-lg max-w-[120px] truncate"></span>
+      <button id="btnOpenAuthModal" class="bg-gradient-to-r from-neon to-neon2 text-dark text-xs md:text-sm font-black px-3 py-2 rounded-lg hover:opacity-95 transition">লগইন / রেজিস্টার</button>
+      <button id="btnLogoutUser" class="hidden bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-300 text-xs md:text-sm font-bold px-3 py-2 rounded-lg transition">লগআউট</button>
+      <button id="btnMyOrdersHeader" class="bg-card2 hover:bg-card border border-neon/30 text-neon text-xs md:text-sm font-bold px-3 py-2 rounded-lg">মাই অর্ডার</button>
+    </div>
+  </div>
+</header>
+
+<!-- ================= PAGE CONTAINER ================= -->
+<main class="max-w-6xl mx-auto px-4 py-6 pb-24">
+  <div id="homePage" class="space-y-6">
+    <section class="relative w-full aspect-[16/7] md:aspect-[16/5] rounded-2xl overflow-hidden neon-glow border border-white/10">
+      <div id="sliderTrack" class="absolute inset-0"></div>
+      <div id="sliderDots" class="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-2 z-10"></div>
+    </section>
+
+    <section id="offerSection" class="hidden glass border border-pink-500/40 rounded-2xl p-4 md:p-5 bg-gradient-to-r from-pink-600/10 to-purple-600/10">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div>
+          <h3 id="offerTitle" class="text-lg md:text-xl font-black text-pink-300">স্পেশাল অফার!</h3>
+          <p id="offerText" class="text-sm text-gray-300"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <div class="bg-dark/60 rounded-lg px-3 py-2 text-center min-w-[52px]"><div id="cdDays" class="text-neon text-xl font-black">00</div><div class="text-[10px] text-gray-400">দিন</div></div>
+          <div class="bg-dark/60 rounded-lg px-3 py-2 text-center min-w-[52px]"><div id="cdHours" class="text-neon text-xl font-black">00</div><div class="text-[10px] text-gray-400">ঘণ্টা</div></div>
+          <div class="bg-dark/60 rounded-lg px-3 py-2 text-center min-w-[52px]"><div id="cdMins" class="text-neon text-xl font-black">00</div><div class="text-[10px] text-gray-400">মিনিট</div></div>
+          <div class="bg-dark/60 rounded-lg px-3 py-2 text-center min-w-[52px]"><div id="cdSecs" class="text-neon text-xl font-black">00</div><div class="text-[10px] text-gray-400">সেকেন্ড</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="glass border border-amber-400/20 rounded-2xl p-4">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-amber-400 font-bold">📢 নোটিশ বোর্ড</span>
+        <span class="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded">লাইভ</span>
+      </div>
+      <div id="noticeBox" class="space-y-1"></div>
+    </section>
+
+    <div id="storeSections"></div>
+
+    <section id="orderSection" class="hidden glass border border-white/10 rounded-2xl p-4 md:p-6 mt-10">
+      <div class="flex items-center justify-between mb-4"><h2 class="text-lg md:text-xl font-bold text-white">🧾 অর্ডার ফর্ম</h2></div>
+      <div id="selectedPkgBar" class="hidden mb-4 bg-neon/10 border border-neon/40 rounded-xl p-3 flex items-center justify-between">
+        <div><div class="text-xs text-gray-400">সিলেক্টেড প্যাকেজ</div><div class="font-bold text-white"><span id="selectedPkgLabel"></span> — <span id="selectedPkgPrice" class="text-neon"></span></div></div><span class="text-2xl">✅</span>
+      </div>
+      <form id="orderForm" class="space-y-4">
+        <div><label class="block text-sm font-semibold text-gray-300 mb-1">Player UID <span class="text-red-400">*</span></label><input id="inputUID" type="text" inputmode="numeric" placeholder="যেমন: 123456789" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-neon" /><p id="errUID" class="hidden text-xs text-red-400 mt-1"></p></div>
+        <div><label class="block text-sm font-semibold text-gray-300 mb-1">পেমেন্ট মেথড <span class="text-red-400">*</span></label><div class="flex gap-2"><button type="button" id="btnBkash" class="flex-1 py-3 rounded-xl font-bold border-2 border-card2 bg-card text-gray-300">বিকাশ (bKash)</button><button type="button" id="btnNagad" class="flex-1 py-3 rounded-xl font-bold border-2 border-card2 bg-card text-gray-300">নগদ (Nagad)</button></div></div>
+        <div id="payNumberBox" class="hidden bg-card2 border border-white/10 rounded-xl p-3"><div class="flex items-center justify-between mb-1"><span class="text-xs text-gray-400">এই নম্বরে Send Money করুন</span><button type="button" id="copyNumber" class="text-[11px] bg-neon text-dark font-bold px-2 py-1 rounded">কপি</button></div><div id="payNumber" class="text-lg font-black text-neon"></div><div id="payInstruction" class="text-xs text-gray-400 mt-1"></div></div>
+        <div id="rulesSection" class="hidden bg-dark/40 border border-white/5 rounded-xl p-3"><div class="flex items-center gap-2 mb-2 pb-2 border-b border-white/10"><span class="text-neon text-sm">📜</span><span class="text-sm font-bold text-white">শর্তাবলী / নিয়মাবলী</span></div><ul id="rulesList" class="space-y-1.5"></ul></div>
+        <div><label class="block text-sm font-semibold text-gray-300 mb-1">সেন্ডার মোবাইল নম্বর <span class="text-red-400">*</span></label><input id="inputSender" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-neon" /><p id="errSender" class="hidden text-xs text-red-400 mt-1"></p></div>
+        <div><label class="block text-sm font-semibold text-gray-300 mb-1">Transaction ID (TrxID) <span class="text-red-400">*</span></label><input id="inputTrx" type="text" placeholder="যেমন: 9A7B6C5D" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-neon" /><p id="errTrx" class="hidden text-xs text-red-400 mt-1"></p></div>
+        <button id="btnSubmitOrder" type="submit" class="w-full py-3.5 rounded-xl font-black text-dark bg-gradient-to-r from-neon to-neon2 neon-glow hover:opacity-95 transition">অর্ডার কনফার্ম করুন</button>
+      </form>
+    </section>
+    <div id="lastOrderHint" class="hidden text-center text-xs text-neon/80"></div>
+  </div>
+
+  <div id="myOrdersPage" class="hidden space-y-4">
+    <div class="flex items-center gap-3 mb-2"><button onclick="window.location.hash='#home'" class="text-gray-400 hover:text-white bg-card2 p-2 rounded-lg transition"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg></button><h2 class="text-xl font-bold text-white">আমার অর্ডার সমূহ</h2></div>
+    <div class="bg-card border border-white/10 rounded-2xl p-4">
+      <div class="flex flex-col md:flex-row gap-3"><input id="searchInput" type="text" placeholder="Order ID / Player UID / মোবাইল নম্বর" class="flex-1 bg-card2 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-neon" /><button id="btnSearchOrders" class="bg-neon text-dark font-bold px-6 py-3 rounded-xl text-sm whitespace-nowrap">সার্চ করুন</button></div>
+      <p class="text-[11px] text-gray-500 mt-2">Order ID, Player UID অথবা সেন্ডার মোবাইল নম্বর দিয়ে সার্চ করুন</p>
+    </div>
+    <div id="myOrdersResults" class="space-y-3"><div class="text-center text-gray-500 py-10">সার্চ করুন...</div></div>
+  </div>
+</main>
+
+<footer class="mt-10 border-t border-white/10 py-8 px-4 pb-28">
+  <div class="max-w-6xl mx-auto text-center space-y-3">
+    <div class="font-black text-white text-lg neon-text" id="footerBrand">FF TopUp</div>
+    <p class="text-xs text-gray-400">TopUp করবেন নিশ্চিন্তে — ১০০% নিরাপদ ও দ্রুত ডেলিভারি</p>
+    <div class="flex items-center justify-center gap-3 flex-wrap text-xs"><a id="footerTerms" href="#" class="text-gray-400 hover:text-neon">শর্তাবলী</a><span class="text-gray-700">•</span><a id="footerRefund" href="#" class="text-gray-400 hover:text-neon">রিফান্ড পলিসি</a><span class="text-gray-700">•</span><a id="footerPrivacy" href="#" class="text-gray-400 hover:text-neon">প্রাইভেসি পলিসি</a></div>
+    <div class="text-[11px] text-gray-600">© 2026 — সর্বস্বত্ব সংরক্ষিত</div>
+  </div>
+</footer>
+
+<button id="chatFloatBtn" class="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white text-2xl font-bold neon-glow pulse-ring flex items-center justify-center" title="সাপোর্ট">🎧</button>
+
+<nav id="bottomNav" class="fixed bottom-0 left-0 right-0 bg-card/95 backdrop-blur-md border-t border-white/10 z-50 flex justify-around items-center h-16 px-4">
+  <button id="navHome" class="flex flex-col items-center justify-center w-full h-full text-neon hover:text-white transition"><svg class="w-6 h-6 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg><span class="text-[10px] font-bold">Home</span></button>
+  <button id="navOrders" class="flex flex-col items-center justify-center w-full h-full text-gray-400 hover:text-neon transition"><svg class="w-6 h-6 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg><span class="text-[10px] font-bold">My Order</span></button>
+</nav>
+
+<div id="authModal" class="modal-backdrop hidden-modal fixed inset-0 bg-black/80 z-50 items-center justify-center p-4">
+  <div class="bg-card border border-neon/30 rounded-2xl p-6 max-w-sm w-full neon-glow">
+    <div class="flex items-center justify-between mb-4"><h3 class="text-lg font-black text-white">অ্যাকাউন্ট অ্যাক্সেস</h3><button type="button" data-close="authModal" class="text-gray-400 hover:text-red-400 text-2xl leading-none">×</button></div>
+    <div class="flex gap-2 bg-card2 p-1 rounded-xl mb-4 border border-white/5"><button type="button" id="tabLogin" class="flex-1 py-2 rounded-lg text-sm font-bold bg-neon text-dark transition">লগইন</button><button type="button" id="tabRegister" class="flex-1 py-2 rounded-lg text-sm font-bold text-gray-400 hover:text-white transition">রেজিস্টার</button></div>
+    <form id="loginForm" class="space-y-3">
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">ইমেইল</label><input id="loginEmail" type="email" required placeholder="example@mail.com" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">পাসওয়ার্ড</label><input id="loginPassword" type="password" required placeholder="••••••" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <button id="btnSubmitLogin" type="submit" class="w-full py-2.5 rounded-xl font-black text-dark bg-gradient-to-r from-neon to-neon2 hover:opacity-95 transition">লগইন করুন</button>
+    </form>
+    <form id="registerForm" class="hidden space-y-3">
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">আপনার নাম <span class="text-red-400">*</span></label><input id="regName" type="text" required placeholder="আপনার পূর্ণ নাম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">মোবাইল নম্বর <span class="text-red-400">*</span></label><input id="regPhone" type="tel" inputmode="numeric" required placeholder="01XXXXXXXXX" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">ইমেইল <span class="text-red-400">*</span></label><input id="regEmail" type="email" required placeholder="example@mail.com" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) <span class="text-red-400">*</span></label><input id="regPassword" type="password" required placeholder="••••••" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">ডিফল্ট Player UID (ঐচ্ছিক)</label><input id="regUid" type="text" inputmode="numeric" placeholder="যেমন: 123456789" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <button id="btnSubmitRegister" type="submit" class="w-full py-2.5 rounded-xl font-black text-dark bg-gradient-to-r from-neon to-neon2 hover:opacity-95 transition">রেজিস্টার করুন</button>
+    </form>
+  </div>
+</div>
+
+<div id="confirmModal" class="modal-backdrop hidden-modal fixed inset-0 bg-black/80 z-50 items-center justify-center p-4">
+  <div class="bg-card border border-neon/40 rounded-2xl p-6 max-w-sm w-full text-center neon-glow">
+    <div class="text-5xl mb-3">🎉</div>
+    <h3 class="text-xl font-black text-white mb-1">অর্ডার সফলভাবে জমা হয়েছে!</h3>
+    <p class="text-sm text-gray-400 mb-3">আমরা শীঘ্রই আপনার অর্ডার প্রসেস করব।</p>
+    <div class="bg-card2 rounded-xl p-3 mb-4"><div class="text-xs text-gray-400">আপনার অর্ডার আইডি</div><div id="confOrderId" class="text-lg font-black text-neon mt-1">—</div></div>
+    <button data-close="confirmModal" class="w-full py-3 rounded-xl font-bold text-dark bg-gradient-to-r from-neon to-neon2">ঠিক আছে</button>
+  </div>
+</div>
+
+<div id="supportModal" class="modal-backdrop hidden-modal fixed inset-0 bg-black/80 z-50 items-center justify-center p-4">
+  <div class="bg-card border border-white/10 rounded-2xl p-6 max-w-sm w-full">
+    <div class="flex items-center justify-between mb-4"><h3 class="text-lg font-bold text-white">কাস্টমার সাপোর্ট</h3><button data-close="supportModal" class="text-gray-400 hover:text-red-400 text-2xl leading-none">×</button></div>
+    <p class="text-sm text-gray-400 mb-3">যেকোনো সমস্যায় আমাদের সাথে যোগাযোগ করুন</p>
+    <div id="supportLinks" class="flex flex-col gap-2"></div>
+    <button id="btnGoToChat" class="mt-4 w-full py-2.5 rounded-xl font-bold text-dark bg-gradient-to-r from-neon to-neon2 neon-glow">লাইভ চ্যাটে যান</button>
+  </div>
+</div>
+
+<div id="chatUserModal" class="modal-backdrop hidden-modal fixed inset-0 bg-black/80 z-50 items-center justify-center p-4">
+  <form id="chatUserForm" class="bg-card border border-white/10 rounded-2xl p-6 max-w-sm w-full">
+    <div class="flex items-center justify-between mb-4"><h3 class="text-lg font-bold text-white">চ্যাট শুরু করুন</h3><button type="button" data-close="chatUserModal" class="text-gray-400 hover:text-red-400 text-2xl leading-none">×</button></div>
+    <p class="text-xs text-gray-400 mb-3">আপনার নাম ও নম্বর দিন যাতে আমরা সাহায্য করতে পারি</p>
+    <input id="chatName" type="text" placeholder="আপনার নাম" class="w-full mb-2 bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-neon" />
+    <input id="chatPhone" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" class="w-full mb-3 bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-neon" />
+    <button type="submit" class="w-full py-2.5 rounded-xl font-bold text-dark bg-gradient-to-r from-neon to-neon2">শুরু করুন</button>
+  </form>
+</div>
+
+<div id="chatWindow" class="hidden-modal fixed bottom-32 right-4 z-50 w-[92vw] sm:w-96 h-[480px] max-h-[70vh] bg-card border border-neon/30 rounded-2xl flex-col shadow-2xl overflow-hidden">
+  <div class="bg-gradient-to-r from-neon to-neon2 text-dark px-4 py-3 flex items-center justify-between"><div class="font-black">লাইভ চ্যাট</div><button id="btnCloseChat" class="text-dark text-2xl leading-none">×</button></div>
+  <div id="chatMessages" class="flex-1 overflow-y-auto p-3 space-y-2 bg-dark/40"></div>
+  <div class="p-2 border-t border-white/10 flex gap-2 bg-card"><input id="chatInput" type="text" placeholder="মেসেজ লিখুন..." class="flex-1 bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-neon" /><button id="btnSendChat" class="bg-neon text-dark font-bold px-4 rounded-xl text-sm">পাঠান</button></div>
+</div>
+
+</body>
+</html>

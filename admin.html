@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Admin Control Panel — FF TopUp</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          neon: '#00e5ff', neon2: '#a855f7', dark: '#0a0e1a', card: '#111726', card2: '#1a2233'
+        },
+        fontFamily: { bengali: ['"Hind Siliguri"', 'sans-serif'] }
+      }
+    }
+  }
+</script>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  body { font-family: 'Hind Siliguri', sans-serif; background:#0a0e1a; color:#e5e7eb; }
+  .neon-glow { box-shadow: 0 0 20px rgba(0,229,255,.35); }
+  .glass { background: rgba(17,23,38,.85); backdrop-filter: blur(12px); }
+  .modal-open { display:flex !important; }
+  .hidden-modal { display:none; }
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-thumb { background:#1a2233; border-radius:6px; }
+  .status-pending { background:#f59e0b22; color:#fbbf24; border:1px solid #f59e0b55; }
+  .status-completed { background:#10b98122; color:#34d399; border:1px solid #10b98155; }
+  .status-cancelled { background:#ef444422; color:#f87171; border:1px solid #ef444455; }
+</style>
+</head>
+<body class="min-h-screen">
+
+<script type="module">
+  // =====================================================================
+  //  🔥 FIREBASE CONFIG — আপনার আসল কনফিগ বসানো হয়েছে
+  // =====================================================================
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+  import {
+    getFirestore, collection, doc, addDoc, onSnapshot, query,
+    orderBy, where, getDocs, serverTimestamp, setDoc, updateDoc, deleteDoc
+  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+  import {
+    getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged
+  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBP9FpIQgHUumff53ZTRuwqzjvqoAhzBAI",
+    authDomain: "project-5464472432604347278.firebaseapp.com",
+    projectId: "project-5464472432604347278",
+    storageBucket: "project-5464472432604347278.firebasestorage.app",
+    messagingSenderId: "848608407247",
+    appId: "1:848608407247:web:2462446a5dc71be622d1ba",
+    measurementId: "G-65B1XB9RBZ"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+  const auth = getAuth(app);
+
+  // ============ GLOBAL STATE ============
+  const state = {
+    user: null,
+    orders: [],
+    categories: [],
+    packages: [],
+    notices: [],
+    banners: [],
+    rules: [],
+    chats: [],
+    settings: {},
+    unsubOrders: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const show = (el) => el && el.classList.remove('hidden-modal');
+  const hide = (el) => el && el.classList.add('hidden-modal');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function toast(msg, type = 'info') {
+    const colors = { success:'bg-emerald-600', error:'bg-red-600', info:'bg-cyan-600' };
+    const t = document.createElement('div');
+    t.className = `fixed bottom-6 left-1/2 -translate-x-1/2 ${colors[type]} text-white px-6 py-3 rounded-xl shadow-2xl z-[9999] font-medium transition-all text-sm`;
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => { t.style.opacity = '0'; t.style.transform = 'translateY(20px)'; }, 2500);
+    setTimeout(() => t.remove(), 3000);
+  }
+
+  // ============ AUTH ============
+  function initAuth() {
+    $('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = $('loginEmail').value.trim();
+      const pass = $('loginPassword').value;
+      const btn = $('btnLogin');
+      btn.disabled = true; btn.textContent = 'লগইন হচ্ছে...';
+      try {
+        await signInWithEmailAndPassword(auth, email, pass);
+      } catch (err) {
+        toast('লগইন ব্যর্থ: ' + err.message, 'error');
+      } finally {
+        btn.disabled = false; btn.textContent = 'লগইন করুন';
+      }
+    });
+
+    $('btnLogout').addEventListener('click', () => signOut(auth));
+
+    onAuthStateChanged(auth, (user) => {
+      state.user = user;
+      if (user) {
+        $('loginScreen').classList.add('hidden');
+        $('adminPanel').classList.remove('hidden');
+        $('adminEmail').textContent = user.email;
+        loadAllData();
+      } else {
+        $('loginScreen').classList.remove('hidden');
+        $('adminPanel').classList.add('hidden');
+        if (state.unsubOrders) { state.unsubOrders(); state.unsubOrders = null; }
+      }
+    });
+  }
+
+  // ============ LOAD ALL DATA ============
+  function loadAllData() {
+    if (state.unsubOrders) state.unsubOrders();
+    state.unsubOrders = onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.orders = arr; renderDashboard(); renderOrders();
+    });
+
+    onSnapshot(doc(db, 'settings', 'main'), (snap) => {
+      state.settings = snap.exists() ? snap.data() : {};
+      fillSettingsForm();
+    });
+
+    onSnapshot(query(collection(db, 'categories'), orderBy('order', 'asc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.categories = arr; renderCategories(); fillPackageCategorySelect();
+    });
+
+    onSnapshot(query(collection(db, 'packages'), orderBy('order', 'asc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.packages = arr; renderPackages();
+    });
+
+    onSnapshot(query(collection(db, 'notices'), orderBy('createdAt', 'desc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.notices = arr; renderNotices();
+    });
+
+    onSnapshot(query(collection(db, 'banners'), orderBy('order', 'asc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.banners = arr; renderBanners();
+    });
+
+    onSnapshot(query(collection(db, 'rules'), orderBy('order', 'asc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.rules = arr; renderRules();
+    });
+
+    onSnapshot(query(collection(db, 'chats'), orderBy('lastMessageAt', 'desc')), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.chats = arr; renderChats();
+    });
+  }
+
+  function switchTab(tabId) {
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+    document.querySelectorAll('.nav-btn').forEach(el => {
+      el.classList.remove('bg-neon/20', 'text-neon', 'border-neon');
+      el.classList.add('text-gray-400', 'border-transparent');
+    });
+    $(`tab-${tabId}`).classList.remove('hidden');
+    $(`nav-${tabId}`).classList.remove('text-gray-400', 'border-transparent');
+    $(`nav-${tabId}`).classList.add('bg-neon/20', 'text-neon', 'border-neon');
+    $('sidebar').classList.add('-translate-x-full');
+  }
+
+  function renderDashboard() {
+    const total = state.orders.length;
+    const pending = state.orders.filter(o => o.status === 'Pending').length;
+    const completed = state.orders.filter(o => o.status === 'Completed').length;
+    const cancelled = state.orders.filter(o => o.status === 'Cancelled').length;
+    const revenue = state.orders.filter(o => o.status === 'Completed').reduce((s, o) => s + (Number(o.price) || 0), 0);
+
+    $('statTotal').textContent = total;
+    $('statPending').textContent = pending;
+    $('statCompleted').textContent = completed;
+    $('statCancelled').textContent = cancelled;
+    $('statRevenue').textContent = '৳' + revenue.toLocaleString('bn-BD');
+
+    const recent = state.orders.slice(0, 5);
+    $('recentOrders').innerHTML = recent.length ? recent.map(o => `
+      <div class="flex items-center justify-between py-2 border-b border-white/5 text-xs">
+        <div><div class="font-bold text-neon">${esc(o.orderCode)}</div><div class="text-gray-400">${esc(o.packageName)} — UID: ${esc(o.playerUID)}</div></div>
+        <span class="px-2 py-0.5 rounded-full font-bold text-[10px] status-${(o.status||'').toLowerCase()}">${esc(o.status)}</span>
+      </div>
+    `).join('') : '<div class="text-gray-500 text-sm py-3">কোনো অর্ডার নেই</div>';
+  }
+
+  let orderFilter = 'All'; let orderSearch = '';
+  function setOrderFilter(f) {
+    orderFilter = f;
+    document.querySelectorAll('.order-filter-btn').forEach(b => {
+      b.className = b.dataset.filter === f ? 'order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-neon text-dark' : 'order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300';
+    });
+    renderOrders();
+  }
+
+  function renderOrders() {
+    let list = state.orders;
+    if (orderFilter !== 'All') list = list.filter(o => o.status === orderFilter);
+    if (orderSearch) {
+      const s = orderSearch.toLowerCase();
+      list = list.filter(o => (o.orderCode || '').toLowerCase().includes(s) || (o.playerUID || '').includes(s) || (o.trxId || '').toLowerCase().includes(s) || (o.senderNumber || '').includes(s));
+    }
+    const box = $('ordersList');
+    if (!list.length) { box.innerHTML = `<div class="text-center text-gray-500 py-10">কোনো অর্ডার নেই</div>`; return; }
+    box.innerHTML = list.map(o => {
+      const date = o.createdAt?.seconds ? new Date(o.createdAt.seconds * 1000).toLocaleString('bn-BD') : '—';
+      const st = (o.status || 'Pending').toLowerCase();
+      return `
+        <div class="bg-card2 rounded-xl p-4 border border-white/5 mb-3">
+          <div class="flex justify-between items-start mb-2 flex-wrap gap-2">
+            <div><div class="text-neon font-bold text-sm">${esc(o.orderCode)}</div><div class="text-xs text-gray-400">${esc(date)}</div></div>
+            <span class="text-xs px-2 py-1 rounded-full font-bold status-${st}">${esc(o.status)}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs text-gray-300 mb-3">
+            <div>📦 ${esc(o.packageName)}</div><div>💵 ৳${esc(o.price)}</div>
+            <div>💎 UID: ${esc(o.playerUID)}</div><div>💳 ${o.paymentMethod === 'bkash' ? 'বিকাশ' : 'নগদ'}</div>
+            <div>📱 ${esc(o.senderNumber)}</div><div>🔖 ${esc(o.trxId)}</div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            ${o.status === 'Pending' ? `
+              <button onclick="updateOrderStatus('${o.id}','Completed')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">✓ Complete</button>
+              <button onclick="updateOrderStatus('${o.id}','Cancelled')" class="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">✕ Cancel</button>
+            ` : ''}
+            <button onclick="editOrderNote('${o.id}','${esc(o.adminNote || '')}')" class="bg-neon/20 hover:bg-neon/30 text-neon text-xs font-bold px-3 py-1.5 rounded-lg">📝 নোট</button>
+          </div>
+          ${o.adminNote ? `<div class="mt-2 text-xs text-amber-300 bg-amber-500/10 p-2 rounded">নোট: ${esc(o.adminNote)}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  window.updateOrderStatus = async (id, status) => {
+    try { await updateDoc(doc(db, 'orders', id), { status }); toast('অর্ডার ' + status, 'success'); }
+    catch (e) { toast('ব্যর্থ: ' + e.message, 'error'); }
+  };
+  window.editOrderNote = async (id, current) => {
+    const note = prompt('কাস্টমারের জন্য নোট লিখুন:', current || '');
+    if (note === null) return;
+    try { await updateDoc(doc(db, 'orders', id), { adminNote: note }); toast('নোট সেভ হয়েছে', 'success'); }
+    catch (e) { toast('ব্যর্থ', 'error'); }
+  };
+
+  function renderCategories() {
+    const box = $('categoriesList');
+    if (!state.categories.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো ক্যাটাগরি নেই</div>`; return; }
+    box.innerHTML = state.categories.map(c => `
+      <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-center gap-3">
+        <div class="w-16 h-16 rounded-lg overflow-hidden bg-dark flex-shrink-0">${c.imageUrl ? `<img src="${esc(c.imageUrl)}" class="w-full h-full object-cover"/>` : `<div class="w-full h-full flex items-center justify-center text-2xl">📦</div>`}</div>
+        <div class="flex-1 min-w-0"><div class="font-bold text-white text-sm">${esc(c.name)}</div><div class="text-xs text-gray-400">ক্রম: ${c.order || 0}</div></div>
+        <div class="flex flex-col gap-1">
+          <button onclick="editCategory('${c.id}')" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded">এডিট</button>
+          <button onclick="deleteCategory('${c.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  window.editCategory = (id) => {
+    const c = state.categories.find(x => x.id === id); if (!c) return;
+    $('catFormTitle').textContent = 'ক্যাটাগরি এডিট';
+    $('catId').value = c.id; $('catName').value = c.name || ''; $('catImage').value = c.imageUrl || ''; $('catOrder').value = c.order || 0;
+    $('catForm').classList.remove('hidden');
+  };
+  window.deleteCategory = async (id) => {
+    if (!confirm('আপনি কি সত্যিই এই ক্যাটাগরি ডিলিট করতে চান?')) return;
+    try { await deleteDoc(doc(db, 'categories', id)); toast('ডিলিট হয়েছে', 'success'); }
+    catch (e) { toast('ব্যর্থ', 'error'); }
+  };
+
+  function fillPackageCategorySelect() {
+    const sel = $('pkgCategory');
+    sel.innerHTML = '<option value="">-- ক্যাটাগরি সিলেক্ট --</option>' + state.categories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  }
+
+  function renderPackages() {
+    const box = $('packagesList');
+    if (!state.packages.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো প্যাকেজ নেই</div>`; return; }
+    box.innerHTML = state.packages.map(p => {
+      const cat = state.categories.find(c => c.id === p.categoryId);
+      return `
+        <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-center gap-3">
+          <div class="w-14 h-14 rounded-lg overflow-hidden bg-dark flex-shrink-0">${p.imageUrl ? `<img src="${esc(p.imageUrl)}" class="w-full h-full object-cover"/>` : `<div class="w-full h-full flex items-center justify-center text-xl">${typeof p.amount === 'number' ? '💎' : '🎫'}</div>`}</div>
+          <div class="flex-1 min-w-0"><div class="font-bold text-white text-sm truncate">${esc(p.name)}</div><div class="text-xs text-gray-400">৳${p.price} • ${cat ? esc(cat.name) : 'ক্যাটাগরি নেই'} ${!p.stock ? '<span class="text-red-400">(স্টক শেষ)</span>' : ''}</div></div>
+          <div class="flex flex-col gap-1">
+            <button onclick="editPackage('${p.id}')" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded">এডিট</button>
+            <button onclick="deletePackage('${p.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  window.editPackage = (id) => {
+    const p = state.packages.find(x => x.id === id); if (!p) return;
+    $('pkgFormTitle').textContent = 'প্যাকেজ এডিট';
+    $('pkgId').value = p.id; $('pkgName').value = p.name || ''; $('pkgPrice').value = p.price || 0; $('pkgAmount').value = p.amount || ''; $('pkgCategory').value = p.categoryId || ''; $('pkgImage').value = p.imageUrl || ''; $('pkgStock').checked = p.stock !== false; $('pkgOrder').value = p.order || 0;
+    show($('packageFormModal'));
+  };
+  window.deletePackage = async (id) => {
+    if (!confirm('প্যাকেজ ডিলিট করবেন?')) return;
+    try { await deleteDoc(doc(db, 'packages', id)); toast('ডিলিট হয়েছে', 'success'); }
+    catch (e) { toast('ব্যর্থ', 'error'); }
+  };
+
+  function renderNotices() {
+    const box = $('noticesList');
+    if (!state.notices.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো নোটিশ নেই</div>`; return; }
+    box.innerHTML = state.notices.map(n => `
+      <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-start gap-3">
+        <div class="flex-1"><div class="text-sm ${n.important ? 'text-amber-300' : 'text-gray-200'}">${n.important ? '⚠️' : '📢'} ${esc(n.text)}</div></div>
+        <button onclick="deleteNotice('${n.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded flex-shrink-0">ডিলিট</button>
+      </div>
+    `).join('');
+  }
+  window.deleteNotice = async (id) => {
+    if (!confirm('ডিলিট করবেন?')) return;
+    try { await deleteDoc(doc(db, 'notices', id)); toast('ডিলিট হয়েছে', 'success'); }
+    catch (e) { toast('ব্যর্থ', 'error'); }
+  };
+
+  function renderBanners() {
+    const box = $('bannersList');
+    if (!state.banners.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো ব্যানার নেই</div>`; return; }
+    box.innerHTML = state.banners.map(b => `
+      <div class="bg-card2 rounded-xl p-2 border border-white/5 flex items-center gap-3">
+        <img src="${esc(b.imageUrl)}" class="w-20 h-12 rounded object-cover bg-dark" onerror="this.src='https://via.placeholder.com/80x48'"/>
+        <div class="flex-1 text-xs text-gray-300 truncate">${esc(b.imageUrl)}</div>
+        <button onclick="deleteBanner('${b.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+      </div>
+    `).join('');
+  }
+  window.deleteBanner = async (id) => {
+    if (!confirm('ব্যানার ডিলিট করবেন?')) return;
+    try { await deleteDoc(doc(db, 'banners', id)); toast('ডিলিট হয়েছে', 'success'); }
+    catch (e) { toast('ব্যর্থ', 'error'); }
+  };
+
+  function renderRules() {
+    const box = $('rulesList');
+    if (!state.rules.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো রুল নেই</div>`; return; }
+    box.innerHTML = state.rules.map((r, i) => `
+      <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-center gap-3">
+        <div class="text-neon font-bold text-sm">${i + 1}.</div>
+        <div class="flex-1 text-sm text-gray-200">${esc(r.text)}</div>
+        <button onclick="deleteRule('${r.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+      </div>
+    `).join('');
+  }
+  window.deleteRule = async (id) => {
+    if (!confirm('রুল ডিলিট করবেন?')) return;
+    try { await deleteDoc(doc(db, 'rules', id)); toast('ডিলিট হয়েছে', 'success'); }
+    catch (e) { toast('ব্যর্থ', 'error'); }
+  };
+
+  function fillSettingsForm() {
+    const s = state.settings;
+    $('setBrandName').value = s.brandName || '';
+    $('setTagline').value = s.tagline || '';
+    $('setLogoUrl').value = s.logoUrl || '';
+    $('setBkash').value = s.bkash || '';
+    $('setNagad').value = s.nagad || '';
+    $('setBkashInstr').value = s.bkashInstruction || '';
+    $('setNagadInstr').value = s.nagadInstruction || '';
+    $('setWhatsapp').value = s.supportWhatsapp || '';
+    $('setMessenger').value = s.supportMessenger || '';
+    $('setImo').value = s.supportImo || '';
+    $('setTerms').value = s.termsUrl || '';
+    $('setRefund').value = s.refundUrl || '';
+    $('setPrivacy').value = s.privacyUrl || '';
+    $('setChatEnabled').checked = s.chatEnabled !== false;
+    $('setOfferActive').checked = !!s.offerActive;
+    $('setOfferTitle').value = s.offerTitle || '';
+    $('setOfferText').value = s.offerText || '';
+    if (s.offerEndTime?.seconds) {
+      const d = new Date(s.offerEndTime.seconds * 1000);
+      const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      $('setOfferEnd').value = iso;
+    } else { $('setOfferEnd').value = ''; }
+  }
+
+  let activeChatId = null; let chatMsgUnsub = null;
+  function renderChats() {
+    const box = $('chatsList');
+    if (!state.chats.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো চ্যাট নেই</div>`; return; }
+    box.innerHTML = state.chats.map(c => `
+      <div onclick="openChat('${c.id}')" class="cursor-pointer bg-card2 rounded-xl p-3 border border-white/5 hover:border-neon/40 transition ${activeChatId===c.id?'border-neon':''}">
+        <div class="flex justify-between items-start"><div class="font-bold text-sm text-white">${esc(c.name || 'Guest')}</div><div class="text-[10px] text-gray-400">${c.lastMessageAt?.seconds ? new Date(c.lastMessageAt.seconds*1000).toLocaleString('bn-BD', {hour:'2-digit',minute:'2-digit'}) : ''}</div></div>
+        <div class="text-xs text-gray-400 truncate mt-1">${esc(c.lastMessage || 'কোনো মেসেজ নেই')}</div>
+        <div class="text-[10px] text-neon mt-1">📱 ${esc(c.phone || '-')}</div>
+      </div>
+    `).join('');
+  }
+
+  window.openChat = (id) => {
+    activeChatId = id;
+    const c = state.chats.find(x => x.id === id); if (!c) return;
+    $('chatHeader').textContent = `${c.name || 'Guest'} (${c.phone || '-'})`;
+    if (chatMsgUnsub) chatMsgUnsub();
+    const q = query(collection(db, 'chats', id, 'messages'), orderBy('createdAt', 'asc'));
+    chatMsgUnsub = onSnapshot(q, (snap) => {
+      const msgs = []; snap.forEach(d => msgs.push({ id: d.id, ...d.data() }));
+      const box = $('chatMessages');
+      box.innerHTML = msgs.map(m => {
+        const mine = m.sender === 'admin';
+        return `<div class="flex ${mine ? 'justify-end' : 'justify-start'} mb-2"><div class="max-w-[75%] ${mine ? 'bg-neon text-dark' : 'bg-card2 text-white'} px-3 py-2 rounded-xl"><div class="text-sm">${esc(m.text)}</div></div></div>`;
+      }).join('');
+      box.scrollTop = box.scrollHeight;
+    });
+    renderChats();
+  };
+
+  function bindEvents() {
+    $('btnMenu').onclick = () => $('sidebar').classList.toggle('-translate-x-full');
+    ['dashboard', 'orders', 'categories', 'packages', 'notices', 'banners', 'rules', 'settings', 'chats'].forEach(t => {
+      $('nav-' + t).onclick = () => switchTab(t);
+    });
+    document.querySelectorAll('.order-filter-btn').forEach(b => { b.onclick = () => setOrderFilter(b.dataset.filter); });
+    $('orderSearch').oninput = (e) => { orderSearch = e.target.value; renderOrders(); };
+    
+    $('btnAddCategory').onclick = () => {
+      $('catFormTitle').textContent = 'নতুন ক্যাটাগরি'; $('catForm').reset(); $('catId').value = ''; $('catForm').classList.remove('hidden');
+    };
+    $('btnCancelCat').onclick = () => $('catForm').classList.add('hidden');
+    $('catForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const id = $('catId').value;
+      const data = { name: $('catName').value.trim(), imageUrl: $('catImage').value.trim(), order: Number($('catOrder').value) || 0 };
+      if (!data.name) return toast('ক্যাটাগরি নাম দিন', 'error');
+      try {
+        if (id) await updateDoc(doc(db, 'categories', id), data);
+        else await addDoc(collection(db, 'categories'), data);
+        toast('সেভ হয়েছে', 'success'); $('catForm').reset(); $('catId').value = ''; $('catForm').classList.add('hidden');
+      } catch (err) { toast('ব্যর্থ: ' + err.message, 'error'); }
+    };
+
+    $('btnAddPackage').onclick = () => {
+      $('pkgFormTitle').textContent = 'নতুন প্যাকেজ'; $('packageForm').reset(); $('pkgId').value = ''; $('pkgStock').checked = true; show($('packageFormModal'));
+    };
+    $('btnCancelPkg').onclick = () => hide($('packageFormModal'));
+    $('packageForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const id = $('pkgId').value;
+      const data = { name: $('pkgName').value.trim(), price: Number($('pkgPrice').value) || 0, amount: $('pkgAmount').value.trim(), categoryId: $('pkgCategory').value, imageUrl: $('pkgImage').value.trim(), stock: $('pkgStock').checked, order: Number($('pkgOrder').value) || 0 };
+      if (!data.name) return toast('প্যাকেজ নাম দিন', 'error');
+      try {
+        if (id) await updateDoc(doc(db, 'packages', id), data);
+        else await addDoc(collection(db, 'packages'), data);
+        toast('সেভ হয়েছে', 'success'); hide($('packageFormModal'));
+      } catch (err) { toast('ব্যর্থ: ' + err.message, 'error'); }
+    };
+
+    $('noticeForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const text = $('noticeText').value.trim(); const important = $('noticeImportant').checked;
+      if (!text) return toast('নোটিশ লিখুন', 'error');
+      try { await addDoc(collection(db, 'notices'), { text, important, createdAt: serverTimestamp() }); $('noticeForm').reset(); toast('যোগ হয়েছে', 'success'); }
+      catch (e) { toast('ব্যর্থ', 'error'); }
+    };
+
+    $('bannerForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const imageUrl = $('bannerImage').value.trim(); const title = $('bannerTitle').value.trim(); const order = Number($('bannerOrder').value) || 0;
+      if (!imageUrl) return toast('ইমেজ URL দিন', 'error');
+      try { await addDoc(collection(db, 'banners'), { imageUrl, title, order }); $('bannerForm').reset(); toast('যোগ হয়েছে', 'success'); }
+      catch (e) { toast('ব্যর্থ', 'error'); }
+    };
+
+    $('ruleForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const text = $('ruleText').value.trim(); const order = Number($('ruleOrder').value) || 0;
+      if (!text) return toast('রুল লিখুন', 'error');
+      try { await addDoc(collection(db, 'rules'), { text, order }); $('ruleForm').reset(); toast('যোগ হয়েছে', 'success'); }
+      catch (e) { toast('ব্যর্থ', 'error'); }
+    };
+
+    $('settingsForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const data = {
+        brandName: $('setBrandName').value.trim(), tagline: $('setTagline').value.trim(), logoUrl: $('setLogoUrl').value.trim(),
+        bkash: $('setBkash').value.trim(), nagad: $('setNagad').value.trim(), bkashInstruction: $('setBkashInstr').value.trim(), nagadInstruction: $('setNagadInstr').value.trim(),
+        supportWhatsapp: $('setWhatsapp').value.trim(), supportMessenger: $('setMessenger').value.trim(), supportImo: $('setImo').value.trim(),
+        termsUrl: $('setTerms').value.trim(), refundUrl: $('setRefund').value.trim(), privacyUrl: $('setPrivacy').value.trim(),
+        chatEnabled: $('setChatEnabled').checked,
+        offerActive: $('setOfferActive').checked, offerTitle: $('setOfferTitle').value.trim(), offerText: $('setOfferText').value.trim(),
+        offerEndTime: $('setOfferEnd').value ? new Date($('setOfferEnd').value).getTime() : null
+      };
+      try { await setDoc(doc(db, 'settings', 'main'), data, { merge: true }); toast('সেভ হয়েছে', 'success'); }
+      catch (e) { toast('ব্যর্থ: ' + e.message, 'error'); }
+    };
+
+    $('btnSendAdminChat').onclick = async () => {
+      const text = $('adminChatInput').value.trim(); if (!text || !activeChatId) return;
+      $('adminChatInput').value = '';
+      try {
+        await addDoc(collection(db, 'chats', activeChatId, 'messages'), { sender: 'admin', text, createdAt: serverTimestamp() });
+        await updateDoc(doc(db, 'chats', activeChatId), { lastMessage: 'Admin: ' + text, lastMessageAt: serverTimestamp() });
+      } catch (e) { toast('ব্যর্থ: ' + e.message, 'error'); }
+    };
+    $('adminChatInput').addEventListener('keypress', (e) => { if (e.key === 'Enter') $('btnSendAdminChat').click(); });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => { initAuth(); bindEvents(); });
+</script>
+
+<!-- LOGIN SCREEN -->
+<div id="loginScreen" class="min-h-screen flex items-center justify-center p-4">
+  <div class="bg-card border border-neon/30 rounded-2xl p-8 max-w-sm w-full neon-glow">
+    <div class="text-center mb-6">
+      <div class="w-16 h-16 bg-gradient-to-br from-neon to-neon2 rounded-2xl flex items-center justify-center mx-auto mb-3 text-3xl">🔐</div>
+      <h1 class="text-2xl font-black text-white">Admin Panel</h1>
+      <p class="text-xs text-gray-400 mt-1">শুধুমাত্র অনুমোদিত অ্যাডমিনদের জন্য</p>
+    </div>
+    <form id="loginForm" class="space-y-3">
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">ইমেইল</label><input id="loginEmail" type="email" required placeholder="admin@example.com" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <div><label class="block text-xs font-semibold text-gray-300 mb-1">পাসওয়ার্ড</label><input id="loginPassword" type="password" required placeholder="••••••" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-neon" /></div>
+      <button id="btnLogin" type="submit" class="w-full py-3 rounded-xl font-black text-dark bg-gradient-to-r from-neon to-neon2 neon-glow">লগইন করুন</button>
+    </form>
+  </div>
+</div>
+
+<!-- ADMIN PANEL -->
+<div id="adminPanel" class="hidden min-h-screen flex">
+  <aside id="sidebar" class="fixed md:relative z-50 w-64 h-screen bg-card border-r border-white/10 flex flex-col -translate-x-full md:translate-x-0 transition-transform">
+    <div class="p-4 border-b border-white/10">
+      <div class="flex items-center gap-2">
+        <div class="w-10 h-10 bg-gradient-to-br from-neon to-neon2 rounded-xl flex items-center justify-center font-black text-dark">A</div>
+        <div><div class="font-black text-white text-sm">Admin Panel</div><div id="adminEmail" class="text-[10px] text-neon truncate max-w-[140px]"></div></div>
+      </div>
+    </div>
+    <nav class="flex-1 overflow-y-auto p-2 space-y-1">
+      <button id="nav-dashboard" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 border-l-2 border-neon bg-neon/20 text-neon"><span>📊</span> ড্যাশবোর্ড</button>
+      <button id="nav-orders" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🧾</span> অর্ডার</button>
+      <button id="nav-categories" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🗂️</span> ক্যাটাগরি</button>
+      <button id="nav-packages" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>💎</span> প্যাকেজ</button>
+      <button id="nav-notices" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>📢</span> নোটিশ</button>
+      <button id="nav-banners" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🖼️</span> স্লাইডার</button>
+      <button id="nav-rules" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>📜</span> রুলস</button>
+      <button id="nav-chats" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>💬</span> লাইভ চ্যাট</button>
+      <button id="nav-settings" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>⚙️</span> সেটিংস</button>
+    </nav>
+    <div class="p-3 border-t border-white/10"><button id="btnLogout" class="w-full py-2 rounded-lg bg-red-500/20 text-red-300 text-xs font-bold">লগআউট</button></div>
+  </aside>
+
+  <main class="flex-1 md:ml-0 overflow-y-auto max-h-screen">
+    <header class="sticky top-0 z-30 glass border-b border-white/10 px-4 py-3 flex items-center gap-3"><button id="btnMenu" class="md:hidden text-gray-300 p-1">☰</button><h2 class="text-lg font-black text-white">Admin Control Panel</h2></header>
+    <div class="p-4 md:p-6 max-w-5xl mx-auto">
+      <div id="tab-dashboard" class="tab-content space-y-4">
+        <h3 class="text-xl font-black text-white mb-2">📊 ড্যাশবোর্ড</h3>
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div class="bg-card rounded-xl p-4 border border-white/5"><div class="text-xs text-gray-400">মোট</div><div id="statTotal" class="text-2xl font-black text-white">0</div></div>
+          <div class="bg-card rounded-xl p-4 border border-amber-500/20"><div class="text-xs text-amber-400">পেন্ডিং</div><div id="statPending" class="text-2xl font-black text-amber-400">0</div></div>
+          <div class="bg-card rounded-xl p-4 border border-emerald-500/20"><div class="text-xs text-emerald-400">কমপ্লিটেড</div><div id="statCompleted" class="text-2xl font-black text-emerald-400">0</div></div>
+          <div class="bg-card rounded-xl p-4 border border-red-500/20"><div class="text-xs text-red-400">ক্যানসেল</div><div id="statCancelled" class="text-2xl font-black text-red-400">0</div></div>
+          <div class="bg-card rounded-xl p-4 border border-neon/20"><div class="text-xs text-neon">রেভিনিউ</div><div id="statRevenue" class="text-lg font-black text-neon">৳0</div></div>
+        </div>
+        <div class="bg-card rounded-xl p-4 border border-white/5"><h4 class="font-bold text-white text-sm mb-2">সাম্প্রতিক অর্ডার</h4><div id="recentOrders"></div></div>
+      </div>
+
+      <div id="tab-orders" class="tab-content hidden space-y-3">
+        <h3 class="text-xl font-black text-white mb-2">🧾 অর্ডার ম্যানেজমেন্ট</h3>
+        <div class="flex flex-wrap gap-2">
+          <button data-filter="All" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-neon text-dark">All</button>
+          <button data-filter="Pending" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Pending</button>
+          <button data-filter="Completed" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Completed</button>
+          <button data-filter="Cancelled" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Cancelled</button>
+        </div>
+        <input id="orderSearch" type="text" placeholder="UID/TrxID/Order ID/মোবাইল দিয়ে সার্চ করুন" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white" />
+        <div id="ordersList" class="space-y-2"></div>
+      </div>
+
+      <div id="tab-categories" class="tab-content hidden space-y-3">
+        <div class="flex items-center justify-between"><h3 class="text-xl font-black text-white">🗂️ ক্যাটাগরি ম্যানেজার</h3><button id="btnAddCategory" class="bg-neon text-dark font-bold px-4 py-2 rounded-lg text-sm">+ নতুন</button></div>
+        <div id="catForm" class="hidden bg-card rounded-xl p-4 border border-neon/30 space-y-2">
+          <h4 id="catFormTitle" class="text-sm font-bold text-white">নতুন ক্যাটাগরি</h4>
+          <input type="hidden" id="catId"/>
+          <input id="catName" type="text" placeholder="ক্যাটাগরির নাম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          <input id="catImage" type="text" placeholder="ইমেজ URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          <input id="catOrder" type="number" placeholder="ক্রম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          <div class="flex gap-2"><button type="submit" form="catForm" class="flex-1 bg-neon text-dark font-bold py-2 rounded-lg text-sm">সেভ</button><button type="button" id="btnCancelCat" class="flex-1 bg-card2 text-gray-300 font-bold py-2 rounded-lg text-sm">বাতিল</button></div>
+        </div>
+        <div id="categoriesList" class="space-y-2"></div>
+      </div>
+
+      <div id="tab-packages" class="tab-content hidden space-y-3">
+        <div class="flex items-center justify-between"><h3 class="text-xl font-black text-white">💎 প্যাকেজ ম্যানেজার</h3><button id="btnAddPackage" class="bg-neon text-dark font-bold px-4 py-2 rounded-lg text-sm">+ নতুন</button></div>
+        <div id="packagesList" class="space-y-2"></div>
+      </div>
+
+      <div id="tab-notices" class="tab-content hidden space-y-3">
+        <h3 class="text-xl font-black text-white">📢 নোটিশ ম্যানেজার</h3>
+        <form id="noticeForm" class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+          <textarea id="noticeText" rows="2" placeholder="নোটিশ লিখুন..." class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white"></textarea>
+          <label class="flex items-center gap-2 text-xs text-gray-300"><input id="noticeImportant" type="checkbox" class="w-4 h-4"/> গুরুত্বপূর্ণ (⚠️)</label>
+          <button type="submit" class="w-full bg-neon text-dark font-bold py-2 rounded-lg text-sm">যোগ করুন</button>
+        </form>
+        <div id="noticesList" class="space-y-2"></div>
+      </div>
+
+      <div id="tab-banners" class="tab-content hidden space-y-3">
+        <h3 class="text-xl font-black text-white">🖼️ স্লাইডার ম্যানেজার</h3>
+        <form id="bannerForm" class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+          <input id="bannerImage" type="text" placeholder="ইমেজ URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          <input id="bannerTitle" type="text" placeholder="টাইটেল (ঐচ্ছিক)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          <input id="bannerOrder" type="number" placeholder="ক্রম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          <button type="submit" class="w-full bg-neon text-dark font-bold py-2 rounded-lg text-sm">যোগ করুন</button>
+        </form>
+        <div id="bannersList" class="space-y-2"></div>
+      </div>
+
+      <div id="tab-rules" class="tab-content hidden space-y-3">
+        <h3 class="text-xl font-black text-white">📜 রুলস ম্যানেজার</h3>
+        <form id="ruleForm" class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+          <textarea id="ruleText" rows="2" placeholder="রুল লিখুন..." class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white"></textarea>
+          <input id="ruleOrder" type="number" placeholder="ক্রম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          <button type="submit" class="w-full bg-neon text-dark font-bold py-2 rounded-lg text-sm">যোগ করুন</button>
+        </form>
+        <div id="rulesList" class="space-y-2"></div>
+      </div>
+
+      <div id="tab-chats" class="tab-content hidden">
+        <h3 class="text-xl font-black text-white mb-3">💬 লাইভ চ্যাট</h3>
+        <div class="grid md:grid-cols-2 gap-3 h-[70vh]">
+          <div id="chatsList" class="bg-card rounded-xl border border-white/10 p-2 overflow-y-auto space-y-2"></div>
+          <div class="bg-card rounded-xl border border-white/10 flex flex-col">
+            <div id="chatHeader" class="p-3 border-b border-white/10 font-bold text-sm text-white">চ্যাট সিলেক্ট করুন</div>
+            <div id="chatMessages" class="flex-1 overflow-y-auto p-3 space-y-1"></div>
+            <div class="p-2 border-t border-white/10 flex gap-2"><input id="adminChatInput" type="text" placeholder="রিপ্লাই লিখুন..." class="flex-1 bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" /><button id="btnSendAdminChat" class="bg-neon text-dark font-bold px-3 rounded-xl text-sm">পাঠান</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-settings" class="tab-content hidden space-y-4">
+        <h3 class="text-xl font-black text-white">⚙️ সেটিংস</h3>
+        <form id="settingsForm" class="space-y-4">
+          <div class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+            <h4 class="font-bold text-neon text-sm">🏷️ ব্র্যান্ডিং</h4>
+            <input id="setBrandName" type="text" placeholder="ব্র্যান্ড নাম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setTagline" type="text" placeholder="ট্যাগলাইন" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setLogoUrl" type="text" placeholder="লোগো URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          </div>
+          <div class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+            <h4 class="font-bold text-neon text-sm">💳 পেমেন্ট সেটিংস</h4>
+            <input id="setBkash" type="text" placeholder="বিকাশ নম্বর" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setBkashInstr" type="text" placeholder="বিকাশ নির্দেশনা" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setNagad" type="text" placeholder="নগদ নম্বর" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setNagadInstr" type="text" placeholder="নগদ নির্দেশনা" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          </div>
+          <div class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+            <h4 class="font-bold text-neon text-sm">📞 সাপোর্ট লিংক</h4>
+            <input id="setWhatsapp" type="text" placeholder="WhatsApp লিংক" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setMessenger" type="text" placeholder="Messenger লিংক" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setImo" type="text" placeholder="Imo লিংক" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <label class="flex items-center gap-2 text-xs text-gray-300"><input id="setChatEnabled" type="checkbox" class="w-4 h-4"/> লাইভ চ্যাট চালু</label>
+          </div>
+          <div class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+            <h4 class="font-bold text-neon text-sm">📄 ফুটার লিংক</h4>
+            <input id="setTerms" type="text" placeholder="শর্তাবলী URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setRefund" type="text" placeholder="রিফান্ড পলিসি URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setPrivacy" type="text" placeholder="প্রাইভেসি পলিসি URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          </div>
+          <div class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+            <h4 class="font-bold text-neon text-sm">⏱️ স্পেশাল অফার টাইমার</h4>
+            <label class="flex items-center gap-2 text-xs text-gray-300"><input id="setOfferActive" type="checkbox" class="w-4 h-4"/> অফার চালু</label>
+            <input id="setOfferTitle" type="text" placeholder="অফার টাইটেল" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setOfferText" type="text" placeholder="অফার টেক্সট" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="setOfferEnd" type="datetime-local" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          </div>
+          <button type="submit" class="w-full bg-gradient-to-r from-neon to-neon2 text-dark font-black py-3 rounded-xl text-sm neon-glow">সব সেটিংস সেভ করুন</button>
+        </form>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="packageFormModal" class="hidden-modal fixed inset-0 bg-black/80 z-50 items-center justify-center p-4">
+  <form id="packageForm" class="bg-card border border-neon/30 rounded-2xl p-5 max-w-sm w-full space-y-2">
+    <div class="flex justify-between items-center mb-2"><h4 id="pkgFormTitle" class="text-sm font-bold text-white">নতুন প্যাকেজ</h4><button type="button" id="btnCancelPkg" class="text-gray-400 text-2xl">×</button></div>
+    <input type="hidden" id="pkgId"/>
+    <input id="pkgName" type="text" placeholder="প্যাকেজ নাম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+    <input id="pkgPrice" type="number" placeholder="দাম (৳)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+    <input id="pkgAmount" type="text" placeholder="পরিমাণ (যেমন: 25)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+    <select id="pkgCategory" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white"></select>
+    <input id="pkgImage" type="text" placeholder="ইমেজ URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+    <input id="pkgOrder" type="number" placeholder="ক্রম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+    <label class="flex items-center gap-2 text-xs text-gray-300"><input id="pkgStock" type="checkbox" class="w-4 h-4" checked/> স্টকে আছে</label>
+    <button type="submit" class="w-full bg-neon text-dark font-bold py-2 rounded-lg text-sm">সেভ করুন</button>
+  </form>
+</div>
+
+</body>
+</html>
