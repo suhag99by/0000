@@ -79,6 +79,13 @@
   const hide = (el) => el && el.classList.add('hidden-modal');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+  function resetCatForm() {
+    $('catId').value = '';
+    $('catName').value = '';
+    $('catImage').value = '';
+    $('catOrder').value = '';
+  }
+
   function toast(msg, type = 'info') {
     const colors = { success:'bg-emerald-600', error:'bg-red-600', info:'bg-cyan-600' };
     const t = document.createElement('div');
@@ -433,11 +440,16 @@
     });
     document.querySelectorAll('.order-filter-btn').forEach(b => { b.onclick = () => setOrderFilter(b.dataset.filter); });
     $('orderSearch').oninput = (e) => { orderSearch = e.target.value; renderOrders(); };
-    
+
     $('btnAddCategory').onclick = () => {
-      $('catFormTitle').textContent = 'নতুন ক্যাটাগরি'; $('catForm').reset(); $('catId').value = ''; $('catForm').classList.remove('hidden');
+      $('catFormTitle').textContent = 'নতুন ক্যাটাগরি';
+      resetCatForm();
+      $('catForm').classList.remove('hidden');
     };
-    $('btnCancelCat').onclick = () => $('catForm').classList.add('hidden');
+    $('btnCancelCat').onclick = () => {
+      resetCatForm();
+      $('catForm').classList.add('hidden');
+    };
     $('catForm').onsubmit = async (e) => {
       e.preventDefault();
       const id = $('catId').value;
@@ -446,7 +458,9 @@
       try {
         if (id) await updateDoc(doc(db, 'categories', id), data);
         else await addDoc(collection(db, 'categories'), data);
-        toast('সেভ হয়েছে', 'success'); $('catForm').reset(); $('catId').value = ''; $('catForm').classList.add('hidden');
+        toast('সেভ হয়েছে', 'success');
+        resetCatForm();
+        $('catForm').classList.add('hidden');
       } catch (err) { toast('ব্যর্থ: ' + err.message, 'error'); }
     };
 
@@ -587,14 +601,14 @@
 
       <div id="tab-categories" class="tab-content hidden space-y-3">
         <div class="flex items-center justify-between"><h3 class="text-xl font-black text-white">🗂️ ক্যাটাগরি ম্যানেজার</h3><button id="btnAddCategory" class="bg-neon text-dark font-bold px-4 py-2 rounded-lg text-sm">+ নতুন</button></div>
-        <div id="catForm" class="hidden bg-card rounded-xl p-4 border border-neon/30 space-y-2">
+        <form id="catForm" class="hidden bg-card rounded-xl p-4 border border-neon/30 space-y-2">
           <h4 id="catFormTitle" class="text-sm font-bold text-white">নতুন ক্যাটাগরি</h4>
           <input type="hidden" id="catId"/>
           <input id="catName" type="text" placeholder="ক্যাটাগরির নাম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
           <input id="catImage" type="text" placeholder="ইমেজ URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
           <input id="catOrder" type="number" placeholder="ক্রম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
-          <div class="flex gap-2"><button type="submit" form="catForm" class="flex-1 bg-neon text-dark font-bold py-2 rounded-lg text-sm">সেভ</button><button type="button" id="btnCancelCat" class="flex-1 bg-card2 text-gray-300 font-bold py-2 rounded-lg text-sm">বাতিল</button></div>
-        </div>
+          <div class="flex gap-2"><button type="submit" class="flex-1 bg-neon text-dark font-bold py-2 rounded-lg text-sm">সেভ</button><button type="button" id="btnCancelCat" class="flex-1 bg-card2 text-gray-300 font-bold py-2 rounded-lg text-sm">বাতিল</button></div>
+        </form>
         <div id="categoriesList" class="space-y-2"></div>
       </div>
 
