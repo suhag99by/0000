@@ -23,9 +23,9 @@
   .neon-glow { box-shadow: 0 0 20px rgba(0,229,255,.35), 0 0 40px rgba(168,85,247,.15); }
   .neon-text { text-shadow: 0 0 8px rgba(0,229,255,.7); }
   .glass { background: rgba(17,23,38,.85); backdrop-filter: blur(12px); }
-  .pkg-card { transition: all .2s ease; cursor:pointer; background: #fff; color: #1e293b; }
-  .pkg-card.selected { border-color:#00e5ff; box-shadow:0 0 20px rgba(0,229,255,.5); transform:translateY(-2px); }
-  .pkg-card:hover { transform:translateY(-2px); box-shadow: 0 10px 20px rgba(0,0,0,0.2); }
+  .pkg-card { transition: all .2s ease; cursor:pointer; background: #ffffff; color: #1e293b; border: 1.5px solid #e2e8f0; }
+  .pkg-card.selected { border-color:#00e5ff; box-shadow:0 0 18px rgba(0,229,255,.45); transform:translateY(-2px); background: #f0fdff; }
+  .pkg-card:hover { transform:translateY(-2px); box-shadow: 0 8px 18px rgba(0,0,0,0.22); border-color: #38bdf8; }
   .modal-open { display:flex !important; }
   .hidden-modal { display:none; }
   ::-webkit-scrollbar { width:8px; height:8px; }
@@ -101,6 +101,25 @@
   const show = (el) => el && el.classList.remove('hidden-modal');
   const hide = (el) => el && el.classList.add('hidden-modal');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  const DIAMOND_SVG_DATA_URI = `data:image/svg+xml;utf8,${encodeURIComponent(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+      <defs>
+        <linearGradient id="dTop" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#7dd3fc"/>
+          <stop offset="100%" stop-color="#0284c7"/>
+        </linearGradient>
+        <linearGradient id="dBot" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#38bdf8"/>
+          <stop offset="100%" stop-color="#1d4ed8"/>
+        </linearGradient>
+      </defs>
+      <polygon points="18,10 46,10 58,24 32,56 6,24" fill="url(#dBot)"/>
+      <polygon points="18,10 46,10 58,24 6,24" fill="url(#dTop)"/>
+      <polygon points="20,24 32,10 44,24 32,56" fill="#bae6fd" fill-opacity="0.45"/>
+      <line x1="6" y1="24" x2="58" y2="24" stroke="#e0f2fe" stroke-width="1.5" stroke-opacity="0.8"/>
+    </svg>
+  `)}`;
 
   function toast(msg, type = 'info') {
     const colors = { success:'bg-emerald-600', error:'bg-red-600', info:'bg-cyan-600' };
@@ -446,7 +465,7 @@
       </div>`;
     if (!catPkgs.length) { html += `<div class="text-center py-10 text-gray-500">এই ক্যাটাগরিতে কোনো প্যাকেজ নেই</div>`; }
     else {
-      html += `<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">${catPkgs.map(p => generatePkgCard(p)).join('')}</div>`;
+      html += `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 md:gap-3">${catPkgs.map(p => generatePkgCard(p)).join('')}</div>`;
     }
     container.innerHTML = html;
     $('btnBackToCats').onclick = () => { state.selectedCategory = null; state.selectedPackage = null; $('orderSection').classList.add('hidden'); $('rulesSection').classList.add('hidden'); renderStoreSections(); };
@@ -456,19 +475,15 @@
   function generatePkgCard(p) {
     const isSelected = state.selectedPackage?.id === p.id ? 'selected' : '';
     const outOfStock = !p.stock ? 'opacity-50 grayscale pointer-events-none' : '';
+    const imgSrc = p.imageUrl ? esc(p.imageUrl) : DIAMOND_SVG_DATA_URI;
     return `
-      <div class="pkg-card ${isSelected} ${outOfStock} border-2 border-transparent rounded-xl overflow-hidden flex flex-col" data-id="${p.id}">
-        <div class="w-full aspect-square bg-gray-100 flex items-center justify-center relative">
-          ${p.imageUrl ? `<img src="${esc(p.imageUrl)}" class="w-full h-full object-cover" />` : `<span class="text-4xl">${typeof p.amount === 'number' ? '💎' : '🎫'}</span>`}
-          ${!p.stock ? '<div class="absolute inset-0 bg-black/60 flex items-center justify-center text-white font-bold text-sm">স্টক শেষ</div>' : ''}
+      <div class="pkg-card ${isSelected} ${outOfStock} rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 relative" data-id="${p.id}">
+        <div class="flex items-center gap-3 min-w-0">
+          <img src="${imgSrc}" alt="${esc(p.name)}" class="w-7 h-7 object-contain shrink-0" onerror="this.onerror=null;this.src='${DIAMOND_SVG_DATA_URI}';" />
+          <span class="font-bold text-slate-800 text-sm md:text-base truncate">${esc(p.name)}</span>
         </div>
-        <div class="p-2.5 flex-1 flex flex-col justify-between bg-white text-gray-900 border-t border-gray-100">
-          <h3 class="font-bold text-xs md:text-sm line-clamp-2 leading-tight mb-2">${esc(p.name)}</h3>
-          <div class="flex items-center justify-between mt-auto">
-            <span class="text-blue-700 font-black text-sm md:text-base">৳${p.price}</span>
-            <span class="bg-purple-100 text-purple-700 text-[10px] font-bold px-2 py-1 rounded">নিন</span>
-          </div>
-        </div>
+        <span class="text-amber-600 font-black text-sm md:text-base whitespace-nowrap shrink-0">${esc(p.price)} TK</span>
+        ${!p.stock ? '<span class="text-[10px] font-bold bg-red-100 text-red-600 px-2 py-0.5 rounded shrink-0">স্টক শেষ</span>' : ''}
       </div>`;
   }
 
