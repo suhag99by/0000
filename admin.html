@@ -27,6 +27,7 @@
   ::-webkit-scrollbar { width:6px; height:6px; }
   ::-webkit-scrollbar-thumb { background:#1a2233; border-radius:6px; }
   .status-pending { background:#f59e0b22; color:#fbbf24; border:1px solid #f59e0b55; }
+  .status-processing { background:#3b82f622; color:#60a5fa; border:1px solid #3b82f655; }
   .status-completed { background:#10b98122; color:#34d399; border:1px solid #10b98155; }
   .status-cancelled { background:#ef444422; color:#f87171; border:1px solid #ef444455; }
 </style>
@@ -34,13 +35,10 @@
 <body class="min-h-screen">
 
 <script type="module">
-  // =====================================================================
-  //  🔥 FIREBASE CONFIG — আপনার আসল কনফিগ বসানো হয়েছে
-  // =====================================================================
   import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
   import {
     getFirestore, collection, doc, addDoc, onSnapshot, query,
-    orderBy, where, getDocs, serverTimestamp, setDoc, updateDoc, deleteDoc
+    orderBy, where, getDocs, serverTimestamp, setDoc, updateDoc, deleteDoc, getDoc, arrayUnion, limit
   } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
   import {
     getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged
@@ -60,7 +58,6 @@
   const db = getFirestore(app);
   const auth = getAuth(app);
 
-  // ============ GLOBAL STATE ============
   const state = {
     user: null,
     orders: [],
@@ -70,13 +67,22 @@
     banners: [],
     rules: [],
     chats: [],
+    reviews: [],
     settings: {},
     unsubOrders: null
   };
 
   const $ = (id) => document.getElementById(id);
-  const show = (el) => el && el.classList.remove('hidden-modal');
-  const hide = (el) => el && el.classList.add('hidden-modal');
+  const show = (el) => {
+    if (!el) return;
+    el.classList.remove('hidden-modal');
+    if (el.id === 'packageFormModal') el.classList.add('modal-open');
+  };
+  const hide = (el) => {
+    if (!el) return;
+    el.classList.add('hidden-modal');
+    if (el.id === 'packageFormModal') el.classList.remove('modal-open');
+  };
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   function resetCatForm() {
@@ -84,6 +90,13 @@
     $('catName').value = '';
     $('catImage').value = '';
     $('catOrder').value = '';
+  }
+
+  function resetCouponForm() {
+    $('couponCodeInput').value = '';
+    $('couponTypeInput').value = 'percent';
+    $('couponValueInput').value = '';
+    $('couponLabelInput').value = '';
   }
 
   function toast(msg, type = 'info') {
@@ -96,7 +109,6 @@
     setTimeout(() => t.remove(), 3000);
   }
 
-  // ============ AUTH ============
   function initAuth() {
     $('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -130,7 +142,6 @@
     });
   }
 
-  // ============ LOAD ALL DATA ============
   function loadAllData() {
     if (state.unsubOrders) state.unsubOrders();
     state.unsubOrders = onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc')), (snap) => {
@@ -141,11 +152,12 @@
     onSnapshot(doc(db, 'settings', 'main'), (snap) => {
       state.settings = snap.exists() ? snap.data() : {};
       fillSettingsForm();
+      renderCoupons();
     });
 
     onSnapshot(query(collection(db, 'categories'), orderBy('order', 'asc')), (snap) => {
       const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
-      state.categories = arr; renderCategories(); fillPackageCategorySelect();
+      state.categories = arr; renderCategories(); fillPackageCategorySelect(); renderOrders();
     });
 
     onSnapshot(query(collection(db, 'packages'), orderBy('order', 'asc')), (snap) => {
@@ -172,6 +184,11 @@
       const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
       state.chats = arr; renderChats();
     });
+
+    onSnapshot(query(collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(100)), (snap) => {
+      const arr = []; snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
+      state.reviews = arr; renderReviewsAdmin();
+    }, () => {});
   }
 
   function switchTab(tabId) {
@@ -188,10 +205,12 @@
 
   function renderDashboard() {
     const total = state.orders.length;
-    const pending = state.orders.filter(o => o.status === 'Pending').length;
+    const pending = state.orders.filter(o => o.status === 'Pending' || o.status === 'Processing').length;
     const completed = state.orders.filter(o => o.status === 'Completed').length;
     const cancelled = state.orders.filter(o => o.status === 'Cancelled').length;
-    const revenue = state.orders.filter(o => o.status === 'Completed').reduce((s, o) => s + (Number(o.price) || 0), 0);
+    const revenue = state.orders
+      .filter(o => o.status === 'Completed')
+      .reduce((s, o) => s + (Number(o.finalPrice != null ? o.finalPrice : o.price) || 0), 0);
 
     $('statTotal').textContent = total;
     $('statPending').textContent = pending;
@@ -200,12 +219,15 @@
     $('statRevenue').textContent = '৳' + revenue.toLocaleString('bn-BD');
 
     const recent = state.orders.slice(0, 5);
-    $('recentOrders').innerHTML = recent.length ? recent.map(o => `
-      <div class="flex items-center justify-between py-2 border-b border-white/5 text-xs">
-        <div><div class="font-bold text-neon">${esc(o.orderCode)}</div><div class="text-gray-400">${esc(o.packageName)} — UID: ${esc(o.playerUID)}</div></div>
-        <span class="px-2 py-0.5 rounded-full font-bold text-[10px] status-${(o.status||'').toLowerCase()}">${esc(o.status)}</span>
-      </div>
-    `).join('') : '<div class="text-gray-500 text-sm py-3">কোনো অর্ডার নেই</div>';
+    $('recentOrders').innerHTML = recent.length ? recent.map(o => {
+      const amt = o.finalPrice != null ? o.finalPrice : o.price;
+      return `
+        <div class="flex items-center justify-between py-2 border-b border-white/5 text-xs">
+          <div><div class="font-bold text-neon">${esc(o.orderCode)}</div><div class="text-gray-400">${esc(o.packageName)} (৳${esc(amt)}) — UID: ${esc(o.playerUID)}</div></div>
+          <span class="px-2 py-0.5 rounded-full font-bold text-[10px] status-${(o.status||'pending').toLowerCase()}">${esc(o.status)}</span>
+        </div>
+      `;
+    }).join('') : '<div class="text-gray-500 text-sm py-3">কোনো অর্ডার নেই</div>';
   }
 
   let orderFilter = 'All'; let orderSearch = '';
@@ -222,13 +244,21 @@
     if (orderFilter !== 'All') list = list.filter(o => o.status === orderFilter);
     if (orderSearch) {
       const s = orderSearch.toLowerCase();
-      list = list.filter(o => (o.orderCode || '').toLowerCase().includes(s) || (o.playerUID || '').includes(s) || (o.trxId || '').toLowerCase().includes(s) || (o.senderNumber || '').includes(s));
+      list = list.filter(o =>
+        (o.orderCode || '').toLowerCase().includes(s) ||
+        (o.playerUID || '').includes(s) ||
+        (o.trxId || '').toLowerCase().includes(s) ||
+        (o.senderNumber || '').includes(s) ||
+        (o.couponCode || '').toLowerCase().includes(s)
+      );
     }
     const box = $('ordersList');
     if (!list.length) { box.innerHTML = `<div class="text-center text-gray-500 py-10">কোনো অর্ডার নেই</div>`; return; }
     box.innerHTML = list.map(o => {
       const date = o.createdAt?.seconds ? new Date(o.createdAt.seconds * 1000).toLocaleString('bn-BD') : '—';
       const st = (o.status || 'Pending').toLowerCase();
+      const finalAmt = o.finalPrice != null ? o.finalPrice : o.price;
+      const showDiscount = o.finalPrice != null && Number(o.finalPrice) !== Number(o.price);
       return `
         <div class="bg-card2 rounded-xl p-4 border border-white/5 mb-3">
           <div class="flex justify-between items-start mb-2 flex-wrap gap-2">
@@ -236,33 +266,52 @@
             <span class="text-xs px-2 py-1 rounded-full font-bold status-${st}">${esc(o.status)}</span>
           </div>
           <div class="grid grid-cols-2 gap-2 text-xs text-gray-300 mb-3">
-            <div>📦 ${esc(o.packageName)}</div><div>💵 ৳${esc(o.price)}</div>
-            <div>💎 UID: ${esc(o.playerUID)}</div><div>💳 ${o.paymentMethod === 'bkash' ? 'বিকাশ' : 'নগদ'}</div>
-            <div>📱 ${esc(o.senderNumber)}</div><div>🔖 ${esc(o.trxId)}</div>
+            <div>📦 ${esc(o.packageName)}</div>
+            <div>💵 ৳${esc(finalAmt)} ${showDiscount ? `<span class="line-through text-gray-500">৳${esc(o.price)}</span>` : ''}</div>
+            <div>💎 UID: ${esc(o.playerUID)}</div>
+            <div>💳 ${o.paymentMethod === 'bkash' ? 'বিকাশ' : 'নগদ'}</div>
+            <div>📱 ${esc(o.senderNumber)}</div>
+            <div>🔖 ${esc(o.trxId)}</div>
           </div>
+          ${o.couponCode ? `<div class="mb-2 text-xs text-emerald-300 bg-emerald-500/10 px-2.5 py-1 rounded inline-block">🎟️ কুপন: ${esc(o.couponCode)}</div>` : ''}
           <div class="flex flex-wrap gap-2">
-            ${o.status === 'Pending' ? `
-              <button onclick="updateOrderStatus('${o.id}','Completed')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">✓ Complete</button>
-              <button onclick="updateOrderStatus('${o.id}','Cancelled')" class="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">✕ Cancel</button>
+            ${(o.status === 'Pending' || o.status === 'Processing') ? `
+              ${o.status === 'Pending' ? `<button type="button" data-order-status="${o.id}" data-status="Processing" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">⚙️ Processing</button>` : ''}
+              <button type="button" data-order-status="${o.id}" data-status="Completed" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">✓ Complete</button>
+              <button type="button" data-order-status="${o.id}" data-status="Cancelled" class="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg">✕ Cancel</button>
             ` : ''}
-            <button onclick="editOrderNote('${o.id}','${esc(o.adminNote || '')}')" class="bg-neon/20 hover:bg-neon/30 text-neon text-xs font-bold px-3 py-1.5 rounded-lg">📝 নোট</button>
+            <button type="button" data-order-note="${o.id}" class="bg-neon/20 hover:bg-neon/30 text-neon text-xs font-bold px-3 py-1.5 rounded-lg">📝 নোট</button>
           </div>
           ${o.adminNote ? `<div class="mt-2 text-xs text-amber-300 bg-amber-500/10 p-2 rounded">নোট: ${esc(o.adminNote)}</div>` : ''}
         </div>
       `;
     }).join('');
+
+    box.querySelectorAll('[data-order-status]').forEach(btn => {
+      btn.onclick = () => updateOrderStatus(btn.dataset.orderStatus, btn.dataset.status);
+    });
+    box.querySelectorAll('[data-order-note]').forEach(btn => {
+      const ord = state.orders.find(x => x.id === btn.dataset.orderNote);
+      btn.onclick = () => editOrderNote(btn.dataset.orderNote, ord?.adminNote || '');
+    });
   }
 
-  window.updateOrderStatus = async (id, status) => {
-    try { await updateDoc(doc(db, 'orders', id), { status }); toast('অর্ডার ' + status, 'success'); }
-    catch (e) { toast('ব্যর্থ: ' + e.message, 'error'); }
-  };
-  window.editOrderNote = async (id, current) => {
+  async function updateOrderStatus(id, status) {
+    try {
+      await updateDoc(doc(db, 'orders', id), {
+        status,
+        statusHistory: arrayUnion({ status, at: Date.now() })
+      });
+      toast('অর্ডার ' + status, 'success');
+    } catch (e) { toast('ব্যর্থ: ' + e.message, 'error'); }
+  }
+
+  async function editOrderNote(id, current) {
     const note = prompt('কাস্টমারের জন্য নোট লিখুন:', current || '');
     if (note === null) return;
     try { await updateDoc(doc(db, 'orders', id), { adminNote: note }); toast('নোট সেভ হয়েছে', 'success'); }
     catch (e) { toast('ব্যর্থ', 'error'); }
-  };
+  }
 
   function renderCategories() {
     const box = $('categoriesList');
@@ -272,24 +321,26 @@
         <div class="w-16 h-16 rounded-lg overflow-hidden bg-dark flex-shrink-0">${c.imageUrl ? `<img src="${esc(c.imageUrl)}" class="w-full h-full object-cover"/>` : `<div class="w-full h-full flex items-center justify-center text-2xl">📦</div>`}</div>
         <div class="flex-1 min-w-0"><div class="font-bold text-white text-sm">${esc(c.name)}</div><div class="text-xs text-gray-400">ক্রম: ${c.order || 0}</div></div>
         <div class="flex flex-col gap-1">
-          <button onclick="editCategory('${c.id}')" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded">এডিট</button>
-          <button onclick="deleteCategory('${c.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+          <button type="button" data-edit-cat="${c.id}" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded">এডিট</button>
+          <button type="button" data-del-cat="${c.id}" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
         </div>
       </div>
     `).join('');
+    box.querySelectorAll('[data-edit-cat]').forEach(b => b.onclick = () => editCategory(b.dataset.editCat));
+    box.querySelectorAll('[data-del-cat]').forEach(b => b.onclick = () => deleteCategory(b.dataset.delCat));
   }
 
-  window.editCategory = (id) => {
+  function editCategory(id) {
     const c = state.categories.find(x => x.id === id); if (!c) return;
     $('catFormTitle').textContent = 'ক্যাটাগরি এডিট';
     $('catId').value = c.id; $('catName').value = c.name || ''; $('catImage').value = c.imageUrl || ''; $('catOrder').value = c.order || 0;
     $('catForm').classList.remove('hidden');
-  };
-  window.deleteCategory = async (id) => {
+  }
+  async function deleteCategory(id) {
     if (!confirm('আপনি কি সত্যিই এই ক্যাটাগরি ডিলিট করতে চান?')) return;
     try { await deleteDoc(doc(db, 'categories', id)); toast('ডিলিট হয়েছে', 'success'); }
     catch (e) { toast('ব্যর্থ', 'error'); }
-  };
+  }
 
   function fillPackageCategorySelect() {
     const sel = $('pkgCategory');
@@ -306,25 +357,27 @@
           <div class="w-14 h-14 rounded-lg overflow-hidden bg-dark flex-shrink-0">${p.imageUrl ? `<img src="${esc(p.imageUrl)}" class="w-full h-full object-cover"/>` : `<div class="w-full h-full flex items-center justify-center text-xl">${typeof p.amount === 'number' ? '💎' : '🎫'}</div>`}</div>
           <div class="flex-1 min-w-0"><div class="font-bold text-white text-sm truncate">${esc(p.name)}</div><div class="text-xs text-gray-400">৳${p.price} • ${cat ? esc(cat.name) : 'ক্যাটাগরি নেই'} ${!p.stock ? '<span class="text-red-400">(স্টক শেষ)</span>' : ''}</div></div>
           <div class="flex flex-col gap-1">
-            <button onclick="editPackage('${p.id}')" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded">এডিট</button>
-            <button onclick="deletePackage('${p.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+            <button type="button" data-edit-pkg="${p.id}" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded">এডিট</button>
+            <button type="button" data-del-pkg="${p.id}" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
           </div>
         </div>
       `;
     }).join('');
+    box.querySelectorAll('[data-edit-pkg]').forEach(b => b.onclick = () => editPackage(b.dataset.editPkg));
+    box.querySelectorAll('[data-del-pkg]').forEach(b => b.onclick = () => deletePackage(b.dataset.delPkg));
   }
 
-  window.editPackage = (id) => {
+  function editPackage(id) {
     const p = state.packages.find(x => x.id === id); if (!p) return;
     $('pkgFormTitle').textContent = 'প্যাকেজ এডিট';
     $('pkgId').value = p.id; $('pkgName').value = p.name || ''; $('pkgPrice').value = p.price || 0; $('pkgAmount').value = p.amount || ''; $('pkgCategory').value = p.categoryId || ''; $('pkgImage').value = p.imageUrl || ''; $('pkgStock').checked = p.stock !== false; $('pkgOrder').value = p.order || 0;
     show($('packageFormModal'));
-  };
-  window.deletePackage = async (id) => {
+  }
+  async function deletePackage(id) {
     if (!confirm('প্যাকেজ ডিলিট করবেন?')) return;
     try { await deleteDoc(doc(db, 'packages', id)); toast('ডিলিট হয়েছে', 'success'); }
     catch (e) { toast('ব্যর্থ', 'error'); }
-  };
+  }
 
   function renderNotices() {
     const box = $('noticesList');
@@ -332,15 +385,16 @@
     box.innerHTML = state.notices.map(n => `
       <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-start gap-3">
         <div class="flex-1"><div class="text-sm ${n.important ? 'text-amber-300' : 'text-gray-200'}">${n.important ? '⚠️' : '📢'} ${esc(n.text)}</div></div>
-        <button onclick="deleteNotice('${n.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded flex-shrink-0">ডিলিট</button>
+        <button type="button" data-del-notice="${n.id}" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded flex-shrink-0">ডিলিট</button>
       </div>
     `).join('');
+    box.querySelectorAll('[data-del-notice]').forEach(b => b.onclick = () => deleteNotice(b.dataset.delNotice));
   }
-  window.deleteNotice = async (id) => {
+  async function deleteNotice(id) {
     if (!confirm('ডিলিট করবেন?')) return;
     try { await deleteDoc(doc(db, 'notices', id)); toast('ডিলিট হয়েছে', 'success'); }
     catch (e) { toast('ব্যর্থ', 'error'); }
-  };
+  }
 
   function renderBanners() {
     const box = $('bannersList');
@@ -349,15 +403,16 @@
       <div class="bg-card2 rounded-xl p-2 border border-white/5 flex items-center gap-3">
         <img src="${esc(b.imageUrl)}" class="w-20 h-12 rounded object-cover bg-dark" onerror="this.src='https://via.placeholder.com/80x48'"/>
         <div class="flex-1 text-xs text-gray-300 truncate">${esc(b.imageUrl)}</div>
-        <button onclick="deleteBanner('${b.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+        <button type="button" data-del-banner="${b.id}" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
       </div>
     `).join('');
+    box.querySelectorAll('[data-del-banner]').forEach(b => b.onclick = () => deleteBanner(b.dataset.delBanner));
   }
-  window.deleteBanner = async (id) => {
+  async function deleteBanner(id) {
     if (!confirm('ব্যানার ডিলিট করবেন?')) return;
     try { await deleteDoc(doc(db, 'banners', id)); toast('ডিলিট হয়েছে', 'success'); }
     catch (e) { toast('ব্যর্থ', 'error'); }
-  };
+  }
 
   function renderRules() {
     const box = $('rulesList');
@@ -366,15 +421,103 @@
       <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-center gap-3">
         <div class="text-neon font-bold text-sm">${i + 1}.</div>
         <div class="flex-1 text-sm text-gray-200">${esc(r.text)}</div>
-        <button onclick="deleteRule('${r.id}')" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
+        <button type="button" data-del-rule="${r.id}" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
       </div>
     `).join('');
+    box.querySelectorAll('[data-del-rule]').forEach(b => b.onclick = () => deleteRule(b.dataset.delRule));
   }
-  window.deleteRule = async (id) => {
+  async function deleteRule(id) {
     if (!confirm('রুল ডিলিট করবেন?')) return;
     try { await deleteDoc(doc(db, 'rules', id)); toast('ডিলিট হয়েছে', 'success'); }
     catch (e) { toast('ব্যর্থ', 'error'); }
-  };
+  }
+
+  function renderCoupons() {
+    const box = $('couponsList');
+    if (!box) return;
+    const coupons = (state.settings.coupons && typeof state.settings.coupons === 'object') ? state.settings.coupons : {};
+    const keys = Object.keys(coupons);
+    if (!keys.length) {
+      box.innerHTML = `<div class="text-center text-gray-500 py-6">কাস্টম কুপন নেই (ডিফল্ট FF10, NEW50, TOPUP20 সক্রিয় আছে)</div>`;
+      return;
+    }
+    box.innerHTML = keys.map(code => {
+      const c = coupons[code] || {};
+      const typeLabel = c.type === 'percent' ? `${c.value}%` : `৳${c.value}`;
+      return `
+        <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-center justify-between gap-3">
+          <div>
+            <div class="font-black text-neon text-sm">${esc(code)}</div>
+            <div class="text-xs text-gray-300">${esc(c.label || typeLabel)} (${c.type === 'percent' ? 'শতাংশ' : 'ফ্ল্যাট'} — ${esc(typeLabel)})</div>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" data-edit-coupon="${esc(code)}" class="text-xs bg-neon/20 text-neon px-2.5 py-1 rounded">এডিট</button>
+            <button type="button" data-del-coupon="${esc(code)}" class="text-xs bg-red-500/20 text-red-400 px-2.5 py-1 rounded">ডিলিট</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    box.querySelectorAll('[data-edit-coupon]').forEach(btn => {
+      btn.onclick = () => {
+        const code = btn.dataset.editCoupon;
+        const c = coupons[code];
+        if (!c) return;
+        $('couponCodeInput').value = code;
+        $('couponTypeInput').value = c.type || 'flat';
+        $('couponValueInput').value = c.value || '';
+        $('couponLabelInput').value = c.label || '';
+      };
+    });
+
+    box.querySelectorAll('[data-del-coupon]').forEach(btn => {
+      btn.onclick = async () => {
+        const code = btn.dataset.delCoupon;
+        if (!confirm(`"${code}" কুপন ডিলিট করবেন?`)) return;
+        try {
+          const snap = await getDoc(doc(db, 'settings', 'main'));
+          const existing = (snap.exists() && snap.data().coupons) ? { ...snap.data().coupons } : {};
+          delete existing[code];
+          await setDoc(doc(db, 'settings', 'main'), { coupons: existing }, { merge: true });
+          toast('কুপন ডিলিট হয়েছে', 'success');
+        } catch (err) { toast('ব্যর্থ: ' + err.message, 'error'); }
+      };
+    });
+  }
+
+  function renderReviewsAdmin() {
+    const box = $('reviewsAdminList');
+    if (!box) return;
+    if (!state.reviews.length) {
+      box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো রিভিউ নেই</div>`;
+      return;
+    }
+    box.innerHTML = state.reviews.map(r => {
+      const date = r.createdAt?.seconds ? new Date(r.createdAt.seconds * 1000).toLocaleDateString('bn-BD') : '';
+      return `
+        <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-start justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-bold text-white text-sm">${esc(r.name || 'ইউজার')}</span>
+              <span class="text-amber-400 text-xs">${'⭐'.repeat(Number(r.rating) || 0)}</span>
+              <span class="text-[11px] text-gray-500">${esc(date)}</span>
+            </div>
+            <p class="text-xs text-gray-300 mt-1">${esc(r.text || '')}</p>
+          </div>
+          <button type="button" data-del-review="${r.id}" class="text-xs bg-red-500/20 text-red-400 px-2.5 py-1 rounded shrink-0">ডিলিট</button>
+        </div>
+      `;
+    }).join('');
+    box.querySelectorAll('[data-del-review]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!confirm('রিভিউটি ডিলিট করবেন?')) return;
+        try {
+          await deleteDoc(doc(db, 'reviews', btn.dataset.delReview));
+          toast('রিভিউ ডিলিট হয়েছে', 'success');
+        } catch (err) { toast('ব্যর্থ', 'error'); }
+      };
+    });
+  }
 
   function fillSettingsForm() {
     const s = state.settings;
@@ -392,11 +535,17 @@
     $('setRefund').value = s.refundUrl || '';
     $('setPrivacy').value = s.privacyUrl || '';
     $('setChatEnabled').checked = s.chatEnabled !== false;
+    $('setLoyaltyEnabled').checked = !!s.loyaltyEnabled;
+    $('setLoyaltyRate').value = s.loyaltyPointsPerTaka != null ? s.loyaltyPointsPerTaka : 1;
     $('setOfferActive').checked = !!s.offerActive;
     $('setOfferTitle').value = s.offerTitle || '';
     $('setOfferText').value = s.offerText || '';
     if (s.offerEndTime?.seconds) {
       const d = new Date(s.offerEndTime.seconds * 1000);
+      const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      $('setOfferEnd').value = iso;
+    } else if (typeof s.offerEndTime === 'number') {
+      const d = new Date(s.offerEndTime);
       const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
       $('setOfferEnd').value = iso;
     } else { $('setOfferEnd').value = ''; }
@@ -407,15 +556,18 @@
     const box = $('chatsList');
     if (!state.chats.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো চ্যাট নেই</div>`; return; }
     box.innerHTML = state.chats.map(c => `
-      <div onclick="openChat('${c.id}')" class="cursor-pointer bg-card2 rounded-xl p-3 border border-white/5 hover:border-neon/40 transition ${activeChatId===c.id?'border-neon':''}">
+      <div data-chat-id="${c.id}" class="chat-item cursor-pointer bg-card2 rounded-xl p-3 border border-white/5 hover:border-neon/40 transition ${activeChatId===c.id?'border-neon':''}">
         <div class="flex justify-between items-start"><div class="font-bold text-sm text-white">${esc(c.name || 'Guest')}</div><div class="text-[10px] text-gray-400">${c.lastMessageAt?.seconds ? new Date(c.lastMessageAt.seconds*1000).toLocaleString('bn-BD', {hour:'2-digit',minute:'2-digit'}) : ''}</div></div>
         <div class="text-xs text-gray-400 truncate mt-1">${esc(c.lastMessage || 'কোনো মেসেজ নেই')}</div>
         <div class="text-[10px] text-neon mt-1">📱 ${esc(c.phone || '-')}</div>
       </div>
     `).join('');
+    box.querySelectorAll('.chat-item').forEach(el => {
+      el.onclick = () => openChat(el.dataset.chatId);
+    });
   }
 
-  window.openChat = (id) => {
+  function openChat(id) {
     activeChatId = id;
     const c = state.chats.find(x => x.id === id); if (!c) return;
     $('chatHeader').textContent = `${c.name || 'Guest'} (${c.phone || '-'})`;
@@ -431,11 +583,11 @@
       box.scrollTop = box.scrollHeight;
     });
     renderChats();
-  };
+  }
 
   function bindEvents() {
     $('btnMenu').onclick = () => $('sidebar').classList.toggle('-translate-x-full');
-    ['dashboard', 'orders', 'categories', 'packages', 'notices', 'banners', 'rules', 'settings', 'chats'].forEach(t => {
+    ['dashboard', 'orders', 'categories', 'packages', 'coupons', 'notices', 'banners', 'rules', 'reviews', 'chats', 'settings'].forEach(t => {
       $('nav-' + t).onclick = () => switchTab(t);
     });
     document.querySelectorAll('.order-filter-btn').forEach(b => { b.onclick = () => setOrderFilter(b.dataset.filter); });
@@ -480,6 +632,25 @@
       } catch (err) { toast('ব্যর্থ: ' + err.message, 'error'); }
     };
 
+    $('couponForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const code = ($('couponCodeInput').value || '').trim().toUpperCase();
+      const type = $('couponTypeInput').value;
+      const value = Number($('couponValueInput').value);
+      const label = ($('couponLabelInput').value || '').trim() || (type === 'percent' ? `${value}% ছাড়` : `৳${value} ছাড়`);
+      if (!code) return toast('কুপন কোড দিন', 'error');
+      if (!value || value <= 0) return toast('সঠিক ছাড়ের পরিমাণ দিন', 'error');
+      try {
+        const snap = await getDoc(doc(db, 'settings', 'main'));
+        const existing = (snap.exists() && snap.data().coupons) ? { ...snap.data().coupons } : {};
+        existing[code] = { type, value, label };
+        await setDoc(doc(db, 'settings', 'main'), { coupons: existing }, { merge: true });
+        toast(`কুপন "${code}" সেভ হয়েছে`, 'success');
+        resetCouponForm();
+      } catch (err) { toast('ব্যর্থ: ' + err.message, 'error'); }
+    };
+    $('btnClearCouponForm').onclick = resetCouponForm;
+
     $('noticeForm').onsubmit = async (e) => {
       e.preventDefault();
       const text = $('noticeText').value.trim(); const important = $('noticeImportant').checked;
@@ -512,6 +683,8 @@
         supportWhatsapp: $('setWhatsapp').value.trim(), supportMessenger: $('setMessenger').value.trim(), supportImo: $('setImo').value.trim(),
         termsUrl: $('setTerms').value.trim(), refundUrl: $('setRefund').value.trim(), privacyUrl: $('setPrivacy').value.trim(),
         chatEnabled: $('setChatEnabled').checked,
+        loyaltyEnabled: $('setLoyaltyEnabled').checked,
+        loyaltyPointsPerTaka: Number($('setLoyaltyRate').value) || 1,
         offerActive: $('setOfferActive').checked, offerTitle: $('setOfferTitle').value.trim(), offerText: $('setOfferText').value.trim(),
         offerEndTime: $('setOfferEnd').value ? new Date($('setOfferEnd').value).getTime() : null
       };
@@ -559,27 +732,29 @@
       </div>
     </div>
     <nav class="flex-1 overflow-y-auto p-2 space-y-1">
-      <button id="nav-dashboard" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 border-l-2 border-neon bg-neon/20 text-neon"><span>📊</span> ড্যাশবোর্ড</button>
-      <button id="nav-orders" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🧾</span> অর্ডার</button>
-      <button id="nav-categories" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🗂️</span> ক্যাটাগরি</button>
-      <button id="nav-packages" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>💎</span> প্যাকেজ</button>
-      <button id="nav-notices" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>📢</span> নোটিশ</button>
-      <button id="nav-banners" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🖼️</span> স্লাইডার</button>
-      <button id="nav-rules" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>📜</span> রুলস</button>
-      <button id="nav-chats" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>💬</span> লাইভ চ্যাট</button>
-      <button id="nav-settings" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>⚙️</span> সেটিংস</button>
+      <button id="nav-dashboard" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 border-l-2 border-neon bg-neon/20 text-neon"><span>📊</span> ড্যাশবোর্ড</button>
+      <button id="nav-orders" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🧾</span> অর্ডার</button>
+      <button id="nav-categories" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🗂️</span> ক্যাটাগরি</button>
+      <button id="nav-packages" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>💎</span> প্যাকেজ</button>
+      <button id="nav-coupons" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🎟️</span> কুপন কোড</button>
+      <button id="nav-notices" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>📢</span> নোটিশ</button>
+      <button id="nav-banners" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>🖼️</span> স্লাইডার</button>
+      <button id="nav-rules" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>📜</span> রুলস</button>
+      <button id="nav-reviews" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>⭐</span> রিভিউ</button>
+      <button id="nav-chats" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>💬</span> লাইভ চ্যাট</button>
+      <button id="nav-settings" type="button" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 text-gray-400 border-l-2 border-transparent hover:bg-card2"><span>⚙️</span> সেটিংস</button>
     </nav>
-    <div class="p-3 border-t border-white/10"><button id="btnLogout" class="w-full py-2 rounded-lg bg-red-500/20 text-red-300 text-xs font-bold">লগআউট</button></div>
+    <div class="p-3 border-t border-white/10"><button id="btnLogout" type="button" class="w-full py-2 rounded-lg bg-red-500/20 text-red-300 text-xs font-bold">লগআউট</button></div>
   </aside>
 
   <main class="flex-1 md:ml-0 overflow-y-auto max-h-screen">
-    <header class="sticky top-0 z-30 glass border-b border-white/10 px-4 py-3 flex items-center gap-3"><button id="btnMenu" class="md:hidden text-gray-300 p-1">☰</button><h2 class="text-lg font-black text-white">Admin Control Panel</h2></header>
+    <header class="sticky top-0 z-30 glass border-b border-white/10 px-4 py-3 flex items-center gap-3"><button id="btnMenu" type="button" class="md:hidden text-gray-300 p-1">☰</button><h2 class="text-lg font-black text-white">Admin Control Panel</h2></header>
     <div class="p-4 md:p-6 max-w-5xl mx-auto">
       <div id="tab-dashboard" class="tab-content space-y-4">
         <h3 class="text-xl font-black text-white mb-2">📊 ড্যাশবোর্ড</h3>
         <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
           <div class="bg-card rounded-xl p-4 border border-white/5"><div class="text-xs text-gray-400">মোট</div><div id="statTotal" class="text-2xl font-black text-white">0</div></div>
-          <div class="bg-card rounded-xl p-4 border border-amber-500/20"><div class="text-xs text-amber-400">পেন্ডিং</div><div id="statPending" class="text-2xl font-black text-amber-400">0</div></div>
+          <div class="bg-card rounded-xl p-4 border border-amber-500/20"><div class="text-xs text-amber-400">পেন্ডিং / প্রসেস</div><div id="statPending" class="text-2xl font-black text-amber-400">0</div></div>
           <div class="bg-card rounded-xl p-4 border border-emerald-500/20"><div class="text-xs text-emerald-400">কমপ্লিটেড</div><div id="statCompleted" class="text-2xl font-black text-emerald-400">0</div></div>
           <div class="bg-card rounded-xl p-4 border border-red-500/20"><div class="text-xs text-red-400">ক্যানসেল</div><div id="statCancelled" class="text-2xl font-black text-red-400">0</div></div>
           <div class="bg-card rounded-xl p-4 border border-neon/20"><div class="text-xs text-neon">রেভিনিউ</div><div id="statRevenue" class="text-lg font-black text-neon">৳0</div></div>
@@ -590,17 +765,18 @@
       <div id="tab-orders" class="tab-content hidden space-y-3">
         <h3 class="text-xl font-black text-white mb-2">🧾 অর্ডার ম্যানেজমেন্ট</h3>
         <div class="flex flex-wrap gap-2">
-          <button data-filter="All" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-neon text-dark">All</button>
-          <button data-filter="Pending" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Pending</button>
-          <button data-filter="Completed" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Completed</button>
-          <button data-filter="Cancelled" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Cancelled</button>
+          <button type="button" data-filter="All" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-neon text-dark">All</button>
+          <button type="button" data-filter="Pending" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Pending</button>
+          <button type="button" data-filter="Processing" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Processing</button>
+          <button type="button" data-filter="Completed" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Completed</button>
+          <button type="button" data-filter="Cancelled" class="order-filter-btn px-3 py-1 rounded-lg text-xs font-bold bg-card2 text-gray-300">Cancelled</button>
         </div>
-        <input id="orderSearch" type="text" placeholder="UID/TrxID/Order ID/মোবাইল দিয়ে সার্চ করুন" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white" />
+        <input id="orderSearch" type="text" placeholder="UID/TrxID/Order ID/মোবাইল/কুপন দিয়ে সার্চ করুন" class="w-full bg-card2 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white" />
         <div id="ordersList" class="space-y-2"></div>
       </div>
 
       <div id="tab-categories" class="tab-content hidden space-y-3">
-        <div class="flex items-center justify-between"><h3 class="text-xl font-black text-white">🗂️ ক্যাটাগরি ম্যানেজার</h3><button id="btnAddCategory" class="bg-neon text-dark font-bold px-4 py-2 rounded-lg text-sm">+ নতুন</button></div>
+        <div class="flex items-center justify-between"><h3 class="text-xl font-black text-white">🗂️ ক্যাটাগরি ম্যানেজার</h3><button id="btnAddCategory" type="button" class="bg-neon text-dark font-bold px-4 py-2 rounded-lg text-sm">+ নতুন</button></div>
         <form id="catForm" class="hidden bg-card rounded-xl p-4 border border-neon/30 space-y-2">
           <h4 id="catFormTitle" class="text-sm font-bold text-white">নতুন ক্যাটাগরি</h4>
           <input type="hidden" id="catId"/>
@@ -613,8 +789,28 @@
       </div>
 
       <div id="tab-packages" class="tab-content hidden space-y-3">
-        <div class="flex items-center justify-between"><h3 class="text-xl font-black text-white">💎 প্যাকেজ ম্যানেজার</h3><button id="btnAddPackage" class="bg-neon text-dark font-bold px-4 py-2 rounded-lg text-sm">+ নতুন</button></div>
+        <div class="flex items-center justify-between"><h3 class="text-xl font-black text-white">💎 প্যাকেজ ম্যানেজার</h3><button id="btnAddPackage" type="button" class="bg-neon text-dark font-bold px-4 py-2 rounded-lg text-sm">+ নতুন</button></div>
         <div id="packagesList" class="space-y-2"></div>
+      </div>
+
+      <div id="tab-coupons" class="tab-content hidden space-y-3">
+        <h3 class="text-xl font-black text-white">🎟️ কুপন কোড ম্যানেজার</h3>
+        <form id="couponForm" class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="couponCodeInput" type="text" placeholder="কুপন কোড (যেমন: Eid100)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white uppercase" />
+            <select id="couponTypeInput" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white">
+              <option value="percent">শতাংশ ছাড় (%)</option>
+              <option value="flat">ফ্ল্যাট টাকা ছাড় (৳)</option>
+            </select>
+            <input id="couponValueInput" type="number" min="1" placeholder="ছাড়ের মান (যেমন: 10 বা 50)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+            <input id="couponLabelInput" type="text" placeholder="লেবেল (যেমন: ১০% ছাড়)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+          </div>
+          <div class="flex gap-2 pt-1">
+            <button type="submit" class="flex-1 bg-neon text-dark font-bold py-2 rounded-lg text-sm">কুপন সেভ করুন</button>
+            <button type="button" id="btnClearCouponForm" class="px-4 bg-card2 text-gray-300 font-bold py-2 rounded-lg text-sm">ক্লিয়ার</button>
+          </div>
+        </form>
+        <div id="couponsList" class="space-y-2"></div>
       </div>
 
       <div id="tab-notices" class="tab-content hidden space-y-3">
@@ -648,6 +844,11 @@
         <div id="rulesList" class="space-y-2"></div>
       </div>
 
+      <div id="tab-reviews" class="tab-content hidden space-y-3">
+        <h3 class="text-xl font-black text-white">⭐ রিভিউ ম্যানেজার</h3>
+        <div id="reviewsAdminList" class="space-y-2"></div>
+      </div>
+
       <div id="tab-chats" class="tab-content hidden">
         <h3 class="text-xl font-black text-white mb-3">💬 লাইভ চ্যাট</h3>
         <div class="grid md:grid-cols-2 gap-3 h-[70vh]">
@@ -655,7 +856,7 @@
           <div class="bg-card rounded-xl border border-white/10 flex flex-col">
             <div id="chatHeader" class="p-3 border-b border-white/10 font-bold text-sm text-white">চ্যাট সিলেক্ট করুন</div>
             <div id="chatMessages" class="flex-1 overflow-y-auto p-3 space-y-1"></div>
-            <div class="p-2 border-t border-white/10 flex gap-2"><input id="adminChatInput" type="text" placeholder="রিপ্লাই লিখুন..." class="flex-1 bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" /><button id="btnSendAdminChat" class="bg-neon text-dark font-bold px-3 rounded-xl text-sm">পাঠান</button></div>
+            <div class="p-2 border-t border-white/10 flex gap-2"><input id="adminChatInput" type="text" placeholder="রিপ্লাই লিখুন..." class="flex-1 bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" /><button id="btnSendAdminChat" type="button" class="bg-neon text-dark font-bold px-3 rounded-xl text-sm">পাঠান</button></div>
           </div>
         </div>
       </div>
@@ -682,6 +883,11 @@
             <input id="setMessenger" type="text" placeholder="Messenger লিংক" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
             <input id="setImo" type="text" placeholder="Imo লিংক" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
             <label class="flex items-center gap-2 text-xs text-gray-300"><input id="setChatEnabled" type="checkbox" class="w-4 h-4"/> লাইভ চ্যাট চালু</label>
+          </div>
+          <div class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
+            <h4 class="font-bold text-neon text-sm">🎁 লয়্যালটি পয়েন্ট সেটিংস</h4>
+            <label class="flex items-center gap-2 text-xs text-gray-300"><input id="setLoyaltyEnabled" type="checkbox" class="w-4 h-4"/> লয়্যালটি পয়েন্ট সিস্টেম চালু</label>
+            <input id="setLoyaltyRate" type="number" min="1" placeholder="প্রতি ১ টাকায় পয়েন্ট (যেমন: 1)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
           </div>
           <div class="bg-card rounded-xl p-4 border border-white/10 space-y-2">
             <h4 class="font-bold text-neon text-sm">📄 ফুটার লিংক</h4>
