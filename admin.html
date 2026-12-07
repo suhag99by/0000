@@ -266,7 +266,7 @@
             <span class="text-xs px-2 py-1 rounded-full font-bold status-${st}">${esc(o.status)}</span>
           </div>
           <div class="grid grid-cols-2 gap-2 text-xs text-gray-300 mb-3">
-            <div>📦 ${esc(o.packageName)}</div>
+            <div>📦 ${esc(o.packageName)}${o.bonus ? ` <span class="text-emerald-300">(🎁 ${esc(o.bonus)})</span>` : ''}</div>
             <div>💵 ৳${esc(finalAmt)} ${showDiscount ? `<span class="line-through text-gray-500">৳${esc(o.price)}</span>` : ''}</div>
             <div>💎 UID: ${esc(o.playerUID)}</div>
             <div>💳 ${o.paymentMethod === 'bkash' ? 'বিকাশ' : 'নগদ'}</div>
@@ -352,10 +352,14 @@
     if (!state.packages.length) { box.innerHTML = `<div class="text-center text-gray-500 py-6">কোনো প্যাকেজ নেই</div>`; return; }
     box.innerHTML = state.packages.map(p => {
       const cat = state.categories.find(c => c.id === p.categoryId);
+      const bonusVal = String(p.bonus ?? p.bonusText ?? p.bonusDiamond ?? '').trim();
       return `
         <div class="bg-card2 rounded-xl p-3 border border-white/5 flex items-center gap-3">
           <div class="w-14 h-14 rounded-lg overflow-hidden bg-dark flex-shrink-0">${p.imageUrl ? `<img src="${esc(p.imageUrl)}" class="w-full h-full object-cover"/>` : `<div class="w-full h-full flex items-center justify-center text-xl">${typeof p.amount === 'number' ? '💎' : '🎫'}</div>`}</div>
-          <div class="flex-1 min-w-0"><div class="font-bold text-white text-sm truncate">${esc(p.name)}</div><div class="text-xs text-gray-400">৳${p.price} • ${cat ? esc(cat.name) : 'ক্যাটাগরি নেই'} ${!p.stock ? '<span class="text-red-400">(স্টক শেষ)</span>' : ''}</div></div>
+          <div class="flex-1 min-w-0">
+            <div class="font-bold text-white text-sm truncate">${esc(p.name)}</div>
+            <div class="text-xs text-gray-400">৳${p.price} • ${cat ? esc(cat.name) : 'ক্যাটাগরি নেই'} ${bonusVal ? `<span class="text-emerald-300 font-semibold">• 🎁 ${esc(bonusVal)}</span>` : ''} ${!p.stock ? '<span class="text-red-400">(স্টক শেষ)</span>' : ''}</div>
+          </div>
           <div class="flex flex-col gap-1">
             <button type="button" data-edit-pkg="${p.id}" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded">এডিট</button>
             <button type="button" data-del-pkg="${p.id}" class="text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded">ডিলিট</button>
@@ -370,7 +374,15 @@
   function editPackage(id) {
     const p = state.packages.find(x => x.id === id); if (!p) return;
     $('pkgFormTitle').textContent = 'প্যাকেজ এডিট';
-    $('pkgId').value = p.id; $('pkgName').value = p.name || ''; $('pkgPrice').value = p.price || 0; $('pkgAmount').value = p.amount || ''; $('pkgCategory').value = p.categoryId || ''; $('pkgImage').value = p.imageUrl || ''; $('pkgStock').checked = p.stock !== false; $('pkgOrder').value = p.order || 0;
+    $('pkgId').value = p.id;
+    $('pkgName').value = p.name || '';
+    $('pkgPrice').value = p.price || 0;
+    $('pkgAmount').value = p.amount || '';
+    $('pkgBonus').value = p.bonus ?? p.bonusText ?? p.bonusDiamond ?? '';
+    $('pkgCategory').value = p.categoryId || '';
+    $('pkgImage').value = p.imageUrl || '';
+    $('pkgStock').checked = p.stock !== false;
+    $('pkgOrder').value = p.order || 0;
     show($('packageFormModal'));
   }
   async function deletePackage(id) {
@@ -617,13 +629,23 @@
     };
 
     $('btnAddPackage').onclick = () => {
-      $('pkgFormTitle').textContent = 'নতুন প্যাকেজ'; $('packageForm').reset(); $('pkgId').value = ''; $('pkgStock').checked = true; show($('packageFormModal'));
+      $('pkgFormTitle').textContent = 'নতুন প্যাকেজ'; $('packageForm').reset(); $('pkgId').value = ''; $('pkgBonus').value = ''; $('pkgStock').checked = true; show($('packageFormModal'));
     };
     $('btnCancelPkg').onclick = () => hide($('packageFormModal'));
     $('packageForm').onsubmit = async (e) => {
       e.preventDefault();
       const id = $('pkgId').value;
-      const data = { name: $('pkgName').value.trim(), price: Number($('pkgPrice').value) || 0, amount: $('pkgAmount').value.trim(), categoryId: $('pkgCategory').value, imageUrl: $('pkgImage').value.trim(), stock: $('pkgStock').checked, order: Number($('pkgOrder').value) || 0 };
+      const bonusVal = $('pkgBonus').value.trim();
+      const data = {
+        name: $('pkgName').value.trim(),
+        price: Number($('pkgPrice').value) || 0,
+        amount: $('pkgAmount').value.trim(),
+        bonus: bonusVal,
+        categoryId: $('pkgCategory').value,
+        imageUrl: $('pkgImage').value.trim(),
+        stock: $('pkgStock').checked,
+        order: Number($('pkgOrder').value) || 0
+      };
       if (!data.name) return toast('প্যাকেজ নাম দিন', 'error');
       try {
         if (id) await updateDoc(doc(db, 'packages', id), data);
@@ -916,6 +938,7 @@
     <input id="pkgName" type="text" placeholder="প্যাকেজ নাম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
     <input id="pkgPrice" type="number" placeholder="দাম (৳)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
     <input id="pkgAmount" type="text" placeholder="পরিমাণ (যেমন: 25)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
+    <input id="pkgBonus" type="text" placeholder="বোনাস (যেমন: +25 Diamond বা বোনাস ২০)" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
     <select id="pkgCategory" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white"></select>
     <input id="pkgImage" type="text" placeholder="ইমেজ URL" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
     <input id="pkgOrder" type="number" placeholder="ক্রম" class="w-full bg-card2 border border-white/10 rounded-xl px-3 py-2 text-sm text-white" />
